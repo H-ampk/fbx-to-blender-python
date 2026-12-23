@@ -10,7 +10,7 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-Blender CLI, FBX round-trip of an original test model, and the FBX importer have been verified on Blender 5.3.1. Vertex extraction and reconstruction code generation are not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md).
+Blender CLI, FBX round-trip of an original test model, and the FBX importer have been verified on Blender 5.3.1. The intermediate representation can be used from ordinary Python. Vertex extraction and reconstruction code generation are not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md) and [docs/intermediate_representation.md](docs/intermediate_representation.md).
 
 ## Supported environment
 
