@@ -16,6 +16,21 @@ def test_parse_args() -> None:
     parsed = main.parse_args(["--input", "model.fbx", "--output", "model.py"])
     assert parsed.input == "model.fbx"
     assert parsed.output == "model.py"
+    assert parsed.output_ir is None
+
+
+def test_parse_args_accepts_output_ir() -> None:
+    main = load_main()
+    parsed = main.parse_args(["--input", "model.fbx", "--output-ir", "model.json"])
+    assert parsed.output_ir == "model.json"
+    assert main.ir_output_path(parsed).name == "model.json"
+
+
+def test_json_output_argument_is_treated_as_ir() -> None:
+    main = load_main()
+    parsed = main.parse_args(["--input", "model.fbx", "--output", "model.json"])
+    assert main.ir_output_path(parsed).name == "model.json"
+    assert main.python_output_path(parsed) is None
 
 
 def test_blender_script_args_strips_blender_prefix() -> None:

@@ -7,4 +7,4 @@ $env:BLENDER_EXECUTABLE = "C:\path\to\blender.exe"
 python -m pytest tests/integration
 ```
 
-Blender が見つからない場合は、理由付きでスキップします。テスト用 FBX は `tests/fixtures/generate_test_model.py` が動的に生成します。
+Blender が見つからない場合は、理由付きでスキップします。テスト用 FBX は `tests/fixtures/generate_test_model.py` と `tests/fixtures/generate_mesh_models.py` が動的に生成します。メッシュ抽出の比較は `tests/integration/extraction_harness.py` が IR と Blender スナップショットを一時ディレクトリへ書き出して行います。
