@@ -219,12 +219,14 @@ def test_direct_smooth_and_unsupported(blender_executable, tmp_path: Path) -> No
     assert scene.meshes[0].unsupported["uv_layers"]["status"] == "EXTRACTED"
     codes = {item.code for item in scene.diagnostics}
     assert "UV_NOT_EXTRACTED" not in codes
-    assert "ARMATURE_DETAILS_NOT_EXTRACTED" in codes
+    assert "ARMATURE_DETAILS_NOT_EXTRACTED" not in codes
     assert "MODIFIERS_NOT_APPLIED" in codes
     armature = next(obj for obj in scene.objects if obj.object_type == "ARMATURE")
     assert armature.data_id is not None
-    assert scene.armatures[0].bones == []
+    assert scene.armatures[0].extracted is True
+    assert scene.armatures[0].bones
     assert scene.armatures[0].unsupported["bones"]["present"] is True
+    assert scene.armatures[0].unsupported["bones"]["status"] == "EXTRACTED"
 
 
 def test_fbx_cube_matches_imported_blender_data(blender_executable, tmp_path: Path) -> None:

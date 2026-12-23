@@ -11,7 +11,13 @@ from fbx_to_blender_python.schema import (
     SCHEMA_VERSION,
     AnimationCurveData,
     ArmatureData,
+    ArmatureModifierData,
+    BoneCollectionData,
     BoneData,
+    BoneParentReference,
+    PoseBoneData,
+    SkinningGroupReference,
+    SkinningReference,
     ColorAttributeData,
     Diagnostic,
     ImagePayloadData,
@@ -318,12 +324,130 @@ def transform_from_dict(data: Any, path: str) -> TransformData:
 
 def modifier_from_dict(data: Any, path: str) -> ModifierData:
     mapping = _require_mapping(data, path)
-    known = {"name", "modifier_type", "properties", "unsupported"}
+    known = {"name", "modifier_type", "properties", "unsupported", "armature"}
     unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
+    armature = mapping.get("armature")
     return ModifierData(
         name=_as_str(_require_key(mapping, "name", path), f"{path}.name"),
         modifier_type=_as_str(_require_key(mapping, "modifier_type", path), f"{path}.modifier_type"),
         properties=_as_dict(mapping.get("properties", {}), f"{path}.properties"),
+        unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        armature=None if armature is None else armature_modifier_from_dict(armature, f"{path}.armature"),
+    )
+
+
+def armature_modifier_from_dict(data: Any, path: str) -> ArmatureModifierData:
+    mapping = _require_mapping(data, path)
+    defaults = ArmatureModifierData()
+    values: dict[str, Any] = {}
+    for item in fields(ArmatureModifierData):
+        name = item.name
+        raw = mapping.get(name, getattr(defaults, name))
+        item_path = f"{path}.{name}"
+        if name == "index":
+            values[name] = _as_int(raw, item_path)
+        elif name in {"armature_object_id", "armature_id"}:
+            values[name] = _as_optional_str(raw, item_path)
+        elif name == "vertex_group":
+            values[name] = _as_str(raw, item_path)
+        else:
+            values[name] = _as_bool(raw, item_path)
+    return ArmatureModifierData(**values)
+
+
+def bone_parent_from_dict(data: Any, path: str) -> BoneParentReference:
+    mapping = _require_mapping(data, path)
+    return BoneParentReference(
+        parent_object_id=_as_str(_require_key(mapping, "parent_object_id", path), f"{path}.parent_object_id"),
+        parent_bone_id=_as_optional_str(mapping.get("parent_bone_id"), f"{path}.parent_bone_id"),
+        parent_type=_as_str(mapping.get("parent_type", "BONE"), f"{path}.parent_type"),
+        parent_bone_name=_as_str(mapping.get("parent_bone_name", ""), f"{path}.parent_bone_name"),
+        head_tail_factor=_as_float(mapping.get("head_tail_factor", 1.0), f"{path}.head_tail_factor"),
+    )
+
+
+def skinning_reference_from_dict(data: Any, path: str) -> SkinningReference:
+    mapping = _require_mapping(data, path)
+    groups: list[SkinningGroupReference] = []
+    for index, item in enumerate(_require_list(mapping.get("vertex_groups", []), f"{path}.vertex_groups")):
+        group_path = f"{path}.vertex_groups[{index}]"
+        group = _require_mapping(item, group_path)
+        groups.append(
+            SkinningGroupReference(
+                index=_as_int(group.get("index", index), f"{group_path}.index"),
+                group_name=_as_str(_require_key(group, "group_name", group_path), f"{group_path}.group_name"),
+                bone_id=_as_optional_str(group.get("bone_id"), f"{group_path}.bone_id"),
+                bone_name=_as_optional_str(group.get("bone_name"), f"{group_path}.bone_name"),
+                lock_weight=_as_bool(group.get("lock_weight", False), f"{group_path}.lock_weight"),
+            )
+        )
+    return SkinningReference(
+        armature_object_id=_as_optional_str(mapping.get("armature_object_id"), f"{path}.armature_object_id"),
+        armature_id=_as_optional_str(mapping.get("armature_id"), f"{path}.armature_id"),
+        modifier_name=_as_optional_str(mapping.get("modifier_name"), f"{path}.modifier_name"),
+        relation=_as_str(mapping.get("relation", "MODIFIER"), f"{path}.relation"),
+        vertex_groups=groups,
+        weights_extracted=_as_bool(mapping.get("weights_extracted", False), f"{path}.weights_extracted"),
+    )
+
+
+def _as_bool3(value: Any, path: str) -> tuple[bool, bool, bool]:
+    items = _require_list(value, path)
+    if len(items) != 3:
+        raise SerializationError(f"{path} の要素数は 3 である必要があります。", code="INVALID_STRUCTURE")
+    return (
+        _as_bool(items[0], f"{path}[0]"),
+        _as_bool(items[1], f"{path}[1]"),
+        _as_bool(items[2], f"{path}[2]"),
+    )
+
+
+def _optional_float(value: Any, path: str) -> float | None:
+    if value is None:
+        return None
+    return _as_float(value, path)
+
+
+def _optional_dict(value: Any, path: str) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return _as_dict(value, path)
+
+
+def pose_bone_from_dict(data: Any, path: str) -> PoseBoneData:
+    mapping = _require_mapping(data, path)
+    known = {item.name for item in fields(PoseBoneData)}
+    defaults = PoseBoneData(bone_id="tmp")
+    unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
+    return PoseBoneData(
+        bone_id=_as_str(_require_key(mapping, "bone_id", path), f"{path}.bone_id"),
+        location=_as_vec3(mapping.get("location", list(defaults.location)), f"{path}.location"),
+        rotation_mode=_as_str(mapping.get("rotation_mode", defaults.rotation_mode), f"{path}.rotation_mode"),
+        rotation_euler=_as_vec3(mapping.get("rotation_euler", list(defaults.rotation_euler)), f"{path}.rotation_euler"),
+        rotation_quaternion=_as_vec4(
+            mapping.get("rotation_quaternion", list(defaults.rotation_quaternion)),
+            f"{path}.rotation_quaternion",
+        ),
+        rotation_axis_angle=_as_vec4(
+            mapping.get("rotation_axis_angle", list(defaults.rotation_axis_angle)),
+            f"{path}.rotation_axis_angle",
+        ),
+        scale=_as_vec3(mapping.get("scale", list(defaults.scale)), f"{path}.scale"),
+        matrix_basis=_as_mat4(
+            mapping.get("matrix_basis", [list(row) for row in defaults.matrix_basis]),
+            f"{path}.matrix_basis",
+        ),
+        matrix=_as_mat4(mapping.get("matrix", [list(row) for row in defaults.matrix]), f"{path}.matrix"),
+        lock_location=_as_bool3(mapping.get("lock_location", [False, False, False]), f"{path}.lock_location"),
+        lock_rotation=_as_bool3(mapping.get("lock_rotation", [False, False, False]), f"{path}.lock_rotation"),
+        lock_rotation_w=_as_bool(mapping.get("lock_rotation_w", False), f"{path}.lock_rotation_w"),
+        lock_rotations_4d=_as_bool(mapping.get("lock_rotations_4d", False), f"{path}.lock_rotations_4d"),
+        lock_scale=_as_bool3(mapping.get("lock_scale", [False, False, False]), f"{path}.lock_scale"),
+        ik=_as_dict(mapping.get("ik", {}), f"{path}.ik"),
+        bbone=_as_dict(mapping.get("bbone", {}), f"{path}.bbone"),
+        color=_optional_dict(mapping.get("color"), f"{path}.color"),
+        hide=_as_bool(mapping.get("hide", False), f"{path}.hide"),
+        custom_properties=_as_dict(mapping.get("custom_properties", {}), f"{path}.custom_properties"),
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
     )
 
@@ -366,6 +490,10 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
         "custom_properties",
         "unsupported",
         "material_slot_bindings",
+        "bone_parent",
+        "pose_bones",
+        "armature_object",
+        "skinning_references",
     }
     object_type = _as_str(_require_key(mapping, "object_type", path), f"{path}.object_type")
     original_type = _as_str(mapping.get("original_type", object_type), f"{path}.original_type")
@@ -397,6 +525,24 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
         custom_properties=_as_dict(mapping.get("custom_properties", {}), f"{path}.custom_properties"),
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
         material_slot_bindings=_optional_slots(mapping.get("material_slot_bindings"), f"{path}.material_slot_bindings"),
+        bone_parent=None
+        if mapping.get("bone_parent") is None
+        else bone_parent_from_dict(mapping.get("bone_parent"), f"{path}.bone_parent"),
+        pose_bones=None
+        if mapping.get("pose_bones") is None
+        else [
+            pose_bone_from_dict(item, f"{path}.pose_bones[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("pose_bones"), f"{path}.pose_bones"))
+        ],
+        armature_object=_optional_dict(mapping.get("armature_object"), f"{path}.armature_object"),
+        skinning_references=None
+        if mapping.get("skinning_references") is None
+        else [
+            skinning_reference_from_dict(item, f"{path}.skinning_references[{index}]")
+            for index, item in enumerate(
+                _require_list(mapping.get("skinning_references"), f"{path}.skinning_references")
+            )
+        ],
     )
 
 
@@ -835,7 +981,9 @@ def texture_from_dict(data: Any, path: str) -> TextureData:
 
 def bone_from_dict(data: Any, path: str) -> BoneData:
     mapping = _require_mapping(data, path)
+    known = {item.name for item in fields(BoneData)}
     defaults = BoneData(bone_id="tmp", name="tmp")
+    unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
     return BoneData(
         bone_id=_as_str(_require_key(mapping, "bone_id", path), f"{path}.bone_id"),
         name=_as_str(_require_key(mapping, "name", path), f"{path}.name"),
@@ -849,13 +997,45 @@ def bone_from_dict(data: Any, path: str) -> BoneData:
         ),
         use_connect=_as_bool(mapping.get("use_connect", False), f"{path}.use_connect"),
         use_deform=_as_bool(mapping.get("use_deform", True), f"{path}.use_deform"),
+        length=_optional_float(mapping.get("length"), f"{path}.length"),
+        use_inherit_rotation=_as_optional_bool(mapping.get("use_inherit_rotation"), f"{path}.use_inherit_rotation"),
+        inherit_scale=_as_optional_str(mapping.get("inherit_scale"), f"{path}.inherit_scale"),
+        use_local_location=_as_optional_bool(mapping.get("use_local_location"), f"{path}.use_local_location"),
+        head_radius=_optional_float(mapping.get("head_radius"), f"{path}.head_radius"),
+        tail_radius=_optional_float(mapping.get("tail_radius"), f"{path}.tail_radius"),
+        envelope_distance=_optional_float(mapping.get("envelope_distance"), f"{path}.envelope_distance"),
+        envelope_weight=_optional_float(mapping.get("envelope_weight"), f"{path}.envelope_weight"),
+        settings=_optional_dict(mapping.get("settings"), f"{path}.settings"),
+        bbone=_optional_dict(mapping.get("bbone"), f"{path}.bbone"),
+        color=_optional_dict(mapping.get("color"), f"{path}.color"),
+        custom_properties=_as_dict(mapping.get("custom_properties", {}), f"{path}.custom_properties"),
+        unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+    )
+
+
+def bone_collection_from_dict(data: Any, path: str) -> BoneCollectionData:
+    mapping = _require_mapping(data, path)
+    return BoneCollectionData(
+        collection_id=_as_str(_require_key(mapping, "collection_id", path), f"{path}.collection_id"),
+        name=_as_str(_require_key(mapping, "name", path), f"{path}.name"),
+        parent_id=_as_optional_str(mapping.get("parent_id"), f"{path}.parent_id"),
+        index=_as_int(mapping.get("index", 0), f"{path}.index"),
+        child_number=_as_int(mapping.get("child_number", 0), f"{path}.child_number"),
+        bone_ids=[
+            _as_str(item, f"{path}.bone_ids[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("bone_ids", []), f"{path}.bone_ids"))
+        ],
+        is_visible=_as_bool(mapping.get("is_visible", True), f"{path}.is_visible"),
+        is_solo=_as_bool(mapping.get("is_solo", False), f"{path}.is_solo"),
+        is_expanded=_as_bool(mapping.get("is_expanded", True), f"{path}.is_expanded"),
     )
 
 
 def armature_from_dict(data: Any, path: str) -> ArmatureData:
     mapping = _require_mapping(data, path)
-    known = {"armature_id", "name", "bones", "unsupported"}
+    known = {item.name for item in fields(ArmatureData)}
     unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
+    collections = mapping.get("collections")
     return ArmatureData(
         armature_id=_as_str(_require_key(mapping, "armature_id", path), f"{path}.armature_id"),
         name=_as_str(_require_key(mapping, "name", path), f"{path}.name"),
@@ -864,6 +1044,23 @@ def armature_from_dict(data: Any, path: str) -> ArmatureData:
             for index, item in enumerate(_require_list(mapping.get("bones", []), f"{path}.bones"))
         ],
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        extracted=_as_optional_bool(mapping.get("extracted"), f"{path}.extracted"),
+        object_ids=[
+            _as_str(item, f"{path}.object_ids[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("object_ids", []), f"{path}.object_ids"))
+        ],
+        display_type=_as_optional_str(mapping.get("display_type"), f"{path}.display_type"),
+        show_names=_as_optional_bool(mapping.get("show_names"), f"{path}.show_names"),
+        pose_position=_as_optional_str(mapping.get("pose_position"), f"{path}.pose_position"),
+        settings=_optional_dict(mapping.get("settings"), f"{path}.settings"),
+        collections=None
+        if collections is None
+        else [
+            bone_collection_from_dict(item, f"{path}.collections[{index}]")
+            for index, item in enumerate(_require_list(collections, f"{path}.collections"))
+        ],
+        active_collection_id=_as_optional_str(mapping.get("active_collection_id"), f"{path}.active_collection_id"),
+        custom_properties=_as_dict(mapping.get("custom_properties", {}), f"{path}.custom_properties"),
     )
 
 

@@ -192,3 +192,7 @@ NaN、Infinity、JSON にできない型は `SerializationError` で拒否する
 - Transform は抽出済みだが、再構築は後続 Issue で扱う
 - UV、マテリアル、ボーン詳細は未抽出で、`unsupported` と `diagnostics` で区別できる
 - 抽出後のシーンは `validate_scene()` に成功する
+
+## Issue #10 のアーマチュア拡張
+
+スキーマバージョンは `1.0.0` のまま、省略可能なフィールドを追加した。`BoneData` のレスト座標はアーマチュア空間。`ArmatureData.collections`、`ObjectData.pose_bones`、`ObjectData.bone_parent`、`ModifierData.armature`、`ObjectData.skinning_references` を持つ。詳細は [armature_reconstruction.md](armature_reconstruction.md) を参照する。

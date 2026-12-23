@@ -72,7 +72,13 @@ def transform_causes(obj: ObjectData, plans: dict[str, ObjectPlan]) -> list[str]
         causes.append(f"未対応の回転モード {obj.transform.rotation_mode}")
     if obj.parent_id is not None:
         parent_type, parent_bone = parent_type_info(obj)
-        if parent_type not in SUPPORTED_PARENT_TYPES:
+        parent_plan_for_bone = plans.get(obj.parent_id)
+        bone_parent_restored = (
+            parent_type in {"BONE", "BONE_RELATIVE"}
+            and parent_plan_for_bone is not None
+            and parent_plan_for_bone.action == "ARMATURE"
+        )
+        if parent_type not in SUPPORTED_PARENT_TYPES and not bone_parent_restored:
             detail = f" {parent_bone}" if parent_bone else ""
             causes.append(f"未対応の親子関係形式 {parent_type}{detail}")
         parent_plan = plans.get(obj.parent_id)
@@ -88,7 +94,7 @@ def transform_causes(obj: ObjectData, plans: dict[str, ObjectPlan]) -> list[str]
         causes.append("ドライバは未復元")
     if _present(obj, "animation"):
         causes.append("アニメーションは未復元")
-    if _payload(obj, "parent_type") == {} and obj.parent_id is not None:
+    if _payload(obj, "parent_type") == {} and obj.parent_id is not None and obj.bone_parent is None:
         causes.append("親子関係の形式が IR に記録されていない")
     return causes
 

@@ -231,13 +231,13 @@ def test_unsupported_parent_is_substituted(blender_executable, tmp_path: Path) -
     summary = compare_transforms(
         snapshot,
         report,
-        substituted={ids["Rig"]: "ARMATURE", ids["Cam"]: "CAMERA"},
+        substituted={ids["Cam"]: "CAMERA"},
     )
     assert "OBJECT_SUBSTITUTED" in stdout
     assert "PARENT_SUBSTITUTED" in stdout
     assert "OBJECT_NOT_RESTORED" in stdout
     assert "PARTIAL_SCENE_RECONSTRUCTION" in stdout
-    assert "ARMATURES_NOT_RESTORED" in stdout
+    assert "ARMATURES_NOT_RESTORED" not in stdout
     assert "TRANSFORM_MATRIX_MISMATCH" not in stdout
     _record("unsupported_hierarchy", summary)
 
@@ -246,11 +246,10 @@ def test_special_parenting_is_diagnosed(blender_executable, tmp_path: Path) -> N
     scene, snapshot, report, stdout = _direct(blender_executable, tmp_path, "special_parenting")
     objects = _by_name(report)
     assert objects["BoneChild"]["parent_name"] == "BoneRig"
-    assert objects["BoneChild"]["parent_type"] == "OBJECT"
-    assert "UNSUPPORTED_PARENT_TYPE" in stdout
+    assert objects["BoneChild"]["parent_type"] == "BONE"
+    assert "UNSUPPORTED_PARENT_TYPE" not in stdout
     assert "TRANSFORM_NOT_RESTORED" in stdout
     assert "TRANSFORM_MATRIX_MISMATCH" in stdout
-    assert "未対応の親子関係形式 BONE" in stdout
     assert "delta_location" in stdout
     # 行列で上書きしていないことを確認する。
     assert _vector_error(objects["DeltaObject"]["location"], (1.0, 0.0, 0.0)) <= TOLERANCE

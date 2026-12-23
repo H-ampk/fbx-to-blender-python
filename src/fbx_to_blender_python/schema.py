@@ -90,7 +90,15 @@ ID_KINDS = (
     "vgroup",
     "shapekey",
     "action",
+    "bcol",
 )
+
+BONE_INHERIT_SCALE_MODES = ("FULL", "FIX_SHEAR", "ALIGNED", "AVERAGE", "NONE", "NONE_LEGACY")
+ARMATURE_DISPLAY_TYPES = ("OCTAHEDRAL", "STICK", "BBONE", "ENVELOPE", "WIRE")
+BONE_DISPLAY_TYPES = ("ARMATURE_DEFINED",) + ARMATURE_DISPLAY_TYPES
+ARMATURE_POSE_POSITIONS = ("POSE", "REST")
+# Blender 5.3.1 の parent_type。BONE_RELATIVE は旧 IR 互換のため受け付ける。
+BONE_PARENT_TYPES = ("BONE", "BONE_RELATIVE")
 
 
 def make_id(kind: str, index: int) -> str:
@@ -153,12 +161,110 @@ class TransformData:
 
 
 @dataclass
+class ArmatureModifierData:
+    """Armature Modifier の設定。
+
+    armature_object_id は対象アーマチュアオブジェクト、armature_id はそのデータブロック。
+    show_viewport / show_render は元の値。ウェイト未復元の間は再構築時に無効化する。
+    """
+
+    index: int = 0
+    armature_object_id: str | None = None
+    armature_id: str | None = None
+    vertex_group: str = ""
+    invert_vertex_group: bool = False
+    use_vertex_groups: bool = True
+    use_bone_envelopes: bool = False
+    use_deform_preserve_volume: bool = False
+    use_multi_modifier: bool = False
+    show_viewport: bool = True
+    show_render: bool = True
+    show_in_editmode: bool = True
+    show_on_cage: bool = False
+    show_expanded: bool = True
+    is_active: bool = False
+    use_pin_to_last: bool = False
+    use_apply_on_spline: bool = False
+
+
+@dataclass
 class ModifierData:
-    """モディファイアの要約。詳細プロパティは後続 Issue で拡張する。"""
+    """モディファイアの要約。Armature Modifier は armature に詳細を持つ。"""
 
     name: str
     modifier_type: str
     properties: dict[str, Any] = field(default_factory=dict)
+    unsupported: dict[str, Any] = field(default_factory=dict)
+    armature: ArmatureModifierData | None = None
+
+
+@dataclass
+class BoneParentReference:
+    """ボーンへの親子付け。
+
+    Blender 5.3.1 の parent_type は BONE。head_tail_factor は
+    Object.parent_bone_head_tail_factor で、1.0 がボーンの Tail、0.0 が Head。
+    旧 IR の BONE_RELATIVE は Head 基準の BONE として扱う。
+    """
+
+    parent_object_id: str
+    parent_bone_id: str | None = None
+    parent_type: str = "BONE"
+    parent_bone_name: str = ""
+    head_tail_factor: float = 1.0
+
+
+@dataclass
+class SkinningGroupReference:
+    """Issue #11 用の頂点グループ参照。ウェイト値は持たない。"""
+
+    index: int
+    group_name: str
+    bone_id: str | None = None
+    bone_name: str | None = None
+    lock_weight: bool = False
+
+
+@dataclass
+class SkinningReference:
+    """メッシュとアーマチュアのスキニング関連。ウェイトは Issue #11 で抽出する。"""
+
+    armature_object_id: str | None = None
+    armature_id: str | None = None
+    modifier_name: str | None = None
+    relation: str = "MODIFIER"
+    vertex_groups: list[SkinningGroupReference] = field(default_factory=list)
+    weights_extracted: bool = False
+
+
+@dataclass
+class PoseBoneData:
+    """アーマチュアオブジェクトごとの Pose Bone。
+
+    復元の基準は location / rotation_mode に対応する回転 / scale。
+    matrix_basis と matrix は比較用。Constraint や Driver の評価結果は
+    ローカル Transform へ焼き込まない。
+    """
+
+    bone_id: str
+    location: Vec3 = (0.0, 0.0, 0.0)
+    rotation_mode: str = "QUATERNION"
+    rotation_euler: Vec3 = (0.0, 0.0, 0.0)
+    rotation_quaternion: Vec4 = (1.0, 0.0, 0.0, 0.0)
+    rotation_axis_angle: Vec4 = (0.0, 0.0, 1.0, 0.0)
+    scale: Vec3 = (1.0, 1.0, 1.0)
+    matrix_basis: Mat4 = IDENTITY_MATRIX_4X4
+    matrix: Mat4 = IDENTITY_MATRIX_4X4
+    lock_location: tuple[bool, bool, bool] = (False, False, False)
+    lock_rotation: tuple[bool, bool, bool] = (False, False, False)
+    lock_rotation_w: bool = False
+    lock_rotations_4d: bool = False
+    lock_scale: tuple[bool, bool, bool] = (False, False, False)
+    ik: dict[str, Any] = field(default_factory=dict)
+    bbone: dict[str, Any] = field(default_factory=dict)
+    color: dict[str, Any] | None = None
+    hide: bool = False
+    custom_properties: dict[str, Any] = field(default_factory=dict)
     unsupported: dict[str, Any] = field(default_factory=dict)
 
 
@@ -199,6 +305,14 @@ class ObjectData:
     # オブジェクトのマテリアルスロット。DATA / OBJECT リンクと空スロットを保持する。
     # None は記録されていない旧 IR を表す。
     material_slot_bindings: list["MaterialSlotData"] | None = None
+    # ボーンへの親子付け。None は通常の親子関係、または未記録の旧 IR。
+    bone_parent: BoneParentReference | None = None
+    # アーマチュアオブジェクトの Pose Bone。None は未抽出。
+    pose_bones: list[PoseBoneData] | None = None
+    # アーマチュアオブジェクト側の表示・Pose 設定。
+    armature_object: dict[str, Any] | None = None
+    # Issue #11 用のスキニング参照。
+    skinning_references: list[SkinningReference] | None = None
 
 
 @dataclass
@@ -428,7 +542,13 @@ class TextureData:
 
 @dataclass
 class BoneData:
-    """レストポーズ上のボーン。"""
+    """レストポーズ上のボーン。
+
+    head / tail / matrix_local はアーマチュア空間のレスト状態。
+    アーマチュアオブジェクトの Transform は含めない。
+    parent_id は同じアーマチュア内の bone_id。
+    None の補助設定は未記録の旧 IR を表し、再構築時は Blender の初期値を使う。
+    """
 
     bone_id: str
     name: str
@@ -439,16 +559,57 @@ class BoneData:
     matrix_local: Mat4 = IDENTITY_MATRIX_4X4
     use_connect: bool = False
     use_deform: bool = True
+    length: float | None = None
+    use_inherit_rotation: bool | None = None
+    inherit_scale: str | None = None
+    use_local_location: bool | None = None
+    head_radius: float | None = None
+    tail_radius: float | None = None
+    envelope_distance: float | None = None
+    envelope_weight: float | None = None
+    settings: dict[str, Any] | None = None
+    bbone: dict[str, Any] | None = None
+    color: dict[str, Any] | None = None
+    custom_properties: dict[str, Any] = field(default_factory=dict)
+    unsupported: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class BoneCollectionData:
+    """Bone Collection。bone_ids は所属ボーンの bone_id。"""
+
+    collection_id: str
+    name: str
+    parent_id: str | None = None
+    index: int = 0
+    child_number: int = 0
+    bone_ids: list[str] = field(default_factory=list)
+    is_visible: bool = True
+    is_solo: bool = False
+    is_expanded: bool = True
 
 
 @dataclass
 class ArmatureData:
-    """アーマチュア実体。オブジェクトの data_id から参照する。"""
+    """アーマチュア実体。オブジェクトの data_id から参照する。
+
+    extracted が True ならボーン詳細を抽出済み。None は旧 IR。
+    object_ids はこのデータブロックを使うアーマチュアオブジェクト。
+    """
 
     armature_id: str
     name: str
     bones: list[BoneData] = field(default_factory=list)
     unsupported: dict[str, Any] = field(default_factory=dict)
+    extracted: bool | None = None
+    object_ids: list[str] = field(default_factory=list)
+    display_type: str | None = None
+    show_names: bool | None = None
+    pose_position: str | None = None
+    settings: dict[str, Any] | None = None
+    collections: list[BoneCollectionData] | None = None
+    active_collection_id: str | None = None
+    custom_properties: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

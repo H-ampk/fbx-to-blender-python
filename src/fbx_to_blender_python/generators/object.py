@@ -46,7 +46,7 @@ def empty_display(obj: ObjectData) -> tuple[str | None, float | None]:
 class ObjectCodeGenerator:
     """ObjectData 1 件から、Blender オブジェクトを構築するコードを生成する。"""
 
-    def generate(self, obj: ObjectData, *, substitute: bool = False, reason: str = "") -> str:
+    def generate(self, obj: ObjectData, *, substitute: bool = False, reason: str = "", armature: bool = False) -> str:
         """`objects` 辞書へオブジェクトを登録する関数本体を返す。
 
         MESH と EMPTY は生成する。未対応タイプは substitute=True のときだけ
@@ -54,6 +54,10 @@ class ObjectCodeGenerator:
         """
         pad = INDENT
         object_id = py_str(obj.object_id)
+        if armature:
+            return (
+                f"{pad}# object: {comment_token(obj.object_id)} (ARMATURE は create_armatures で生成)\n"
+            )
         if is_empty_object(obj):
             return self._empty(obj, substitute_from=None, reason="")
         if not is_mesh_object(obj):

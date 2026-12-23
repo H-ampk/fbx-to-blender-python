@@ -160,6 +160,8 @@ def test_empty_without_display_info_keeps_defaults() -> None:
 
 def test_unsupported_parent_is_substituted(capsys) -> None:
     armature, armature_obj = armature_hierarchy()
+    # 旧 IR の未抽出アーマチュアは従来どおり EMPTY で代替する。
+    armature.extracted = False
     armature_obj.transform = TransformData(location=(0.0, 0.0, 2.0))
     body = mesh_object(index=1, name="Body", mesh_id="mesh-0000", parent_id=armature_obj.object_id)
     body.transform = TransformData(location=(1.0, 0.0, 0.0))
@@ -205,7 +207,7 @@ def test_unsupported_parent_type_is_reported() -> None:
         1,
         "Child",
         0,
-        unsupported={"parent_type": {"status": "NOT_EXTRACTED", "present": True, "parent_type": "BONE", "parent_bone": "Root"}},
+        unsupported={"parent_type": {"status": "NOT_EXTRACTED", "present": True, "parent_type": "VERTEX", "parent_bone": ""}},
     )
     armature, armature_obj = armature_hierarchy()
     scene = _scene([armature_obj, child], armatures=[armature])
@@ -213,7 +215,7 @@ def test_unsupported_parent_type_is_reported() -> None:
     unsupported = [item for item in diagnostics if item.code == "UNSUPPORTED_PARENT_TYPE"]
     assert len(unsupported) == 1
     assert unsupported[0].target_id == "object-0001"
-    assert "BONE" in unsupported[0].message
+    assert "VERTEX" in unsupported[0].message
     assert diagnostics[0].code == "PARTIAL_SCENE_RECONSTRUCTION"
     _, objects = _run(scene)
     assert objects["object-0001"].parent_type == "OBJECT"

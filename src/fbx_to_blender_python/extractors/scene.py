@@ -18,6 +18,7 @@ from fbx_to_blender_python.extractors.helpers import (
     mesh_sort_key,
     object_sort_key,
 )
+from fbx_to_blender_python.extractors.armature import ArmatureExtractor
 from fbx_to_blender_python.extractors.helpers import extracted_payload
 from fbx_to_blender_python.extractors.material import MaterialExtractor, check_attribute_references
 from fbx_to_blender_python.extractors.mesh import MeshExtractor
@@ -100,7 +101,7 @@ class SceneExtractor:
             diagnostic(
                 "WARNING",
                 "DEFERRED_FEATURES_NOT_EXTRACTED",
-                "アーマチュア詳細、ウェイト、シェイプキー、"
+                "ウェイト、シェイプキー、"
                 "アニメーション、カメラ・ライト詳細は今回の抽出対象外です。",
                 features=list(DEFERRED_FEATURES),
             )
@@ -110,10 +111,19 @@ class SceneExtractor:
             self._extract_mesh(mesh, mesh_id, context)
             for (_, mesh), mesh_id in zip(mesh_entries, mesh_ids)
         ]
-        armatures = [
-            _extract_armature_stub(armature, armature_id)
-            for (_, armature), armature_id in zip(armature_entries, armature_ids)
-        ]
+        users: dict[str, list[str]] = {armature_id: [] for armature_id in armature_ids}
+        for obj in sorted_objects:
+            if classify_object_type(str(obj.type)) != "ARMATURE" or getattr(obj, "data", None) is None:
+                continue
+            users[armature_id_by_key[datablock_key(obj.data)]].append(object_id_by_key[datablock_key(obj)])
+        armature_extractor = ArmatureExtractor()
+        armatures: list[ArmatureData] = []
+        for (_, armature), armature_id in zip(armature_entries, armature_ids):
+            armatures.append(armature_extractor.extract(armature, armature_id, users[armature_id]))
+        for item in armature_extractor.diagnostics:
+            context.add_diagnostic(item)
+        context.bone_ids_by_armature = armature_extractor.bone_ids_by_armature
+        context.extracted_armatures = {item.armature_id for item in armatures if item.extracted}
         extracted_objects = [
             self._object_extractor.extract(obj, context) for obj in sorted_objects
         ]
@@ -278,24 +288,6 @@ def _collect_armature_entries(
         )
     entries.sort(key=lambda item: item[0])
     return entries
-
-
-def _extract_armature_stub(armature: Any, armature_id: str) -> ArmatureData:
-    bones = getattr(armature, "bones", None)
-    bone_count = len(bones) if bones is not None else 0
-    bone_names = [str(bone.name) for bone in bones] if bones is not None else []
-    return ArmatureData(
-        armature_id=armature_id,
-        name=str(armature.name),
-        bones=[],
-        unsupported={
-            "bones": deferred_payload(
-                present=bone_count > 0,
-                bone_count=bone_count,
-                names=bone_names,
-            )
-        },
-    )
 
 
 def _update_view_layer() -> None:
