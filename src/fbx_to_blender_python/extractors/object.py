@@ -155,6 +155,72 @@ def _object_unsupported(obj: Any, object_type: str) -> dict[str, Any]:
             present=constraint_count > 0,
             count=constraint_count,
         ),
+        "drivers": deferred_payload(
+            present=_driver_count(animation_data) > 0,
+            count=_driver_count(animation_data),
+        ),
+        "delta_transform": deferred_payload(present=_has_delta_transform(obj)),
+        "parent_type": _parent_type_payload(obj),
+        **_empty_display_payload(obj, object_type),
+    }
+
+
+def _driver_count(animation_data: Any) -> int:
+    drivers = getattr(animation_data, "drivers", None) if animation_data is not None else None
+    try:
+        return len(drivers) if drivers is not None else 0
+    except TypeError:
+        return 0
+
+
+def _close_values(values: Any, expected: float) -> bool:
+    if values is None:
+        return True
+    return all(abs(float(value) - expected) <= 1e-9 for value in values)
+
+
+def _has_delta_transform(obj: Any) -> bool:
+    """delta_location / delta_rotation / delta_scale が初期値以外かどうか。"""
+    if not _close_values(getattr(obj, "delta_location", None), 0.0):
+        return True
+    if not _close_values(getattr(obj, "delta_rotation_euler", None), 0.0):
+        return True
+    if not _close_values(getattr(obj, "delta_scale", None), 1.0):
+        return True
+    quaternion = getattr(obj, "delta_rotation_quaternion", None)
+    if quaternion is not None:
+        w, x, y, z = (float(value) for value in quaternion)
+        if abs(abs(w) - 1.0) > 1e-9 or not _close_values((x, y, z), 0.0):
+            return True
+    return False
+
+
+def _parent_type_payload(obj: Any) -> dict[str, Any]:
+    """親子関係の形式。OBJECT 以外（BONE、VERTEX など）は未対応として記録する。"""
+    parent = getattr(obj, "parent", None)
+    parent_type = str(getattr(obj, "parent_type", "OBJECT") or "OBJECT")
+    parent_bone = str(getattr(obj, "parent_bone", "") or "")
+    unsupported = parent is not None and parent_type != "OBJECT"
+    payload = deferred_payload(present=unsupported, parent_type=parent_type)
+    if parent_bone:
+        payload["parent_bone"] = parent_bone
+    return payload
+
+
+def _empty_display_payload(obj: Any, object_type: str) -> dict[str, Any]:
+    if object_type != "EMPTY":
+        return {}
+    display_type = getattr(obj, "empty_display_type", None)
+    display_size = getattr(obj, "empty_display_size", None)
+    if display_type is None or display_size is None:
+        return {}
+    return {
+        "empty_display": {
+            "status": "EXTRACTED",
+            "present": True,
+            "display_type": str(display_type),
+            "display_size": float(display_size),
+        }
     }
 
 

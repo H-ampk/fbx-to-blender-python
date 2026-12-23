@@ -5,7 +5,98 @@ Blender の挙動を完全には再現しない。生成コードの構造とデ
 
 from __future__ import annotations
 
+import math
 import types
+
+
+class FakeMatrix:
+    """mathutils.Matrix の最小限の代替。行優先の 4x4 行列。"""
+
+    def __init__(self, rows=None) -> None:
+        if rows is None:
+            rows = [[1.0 if r == c else 0.0 for c in range(4)] for r in range(4)]
+        self._rows = [[float(value) for value in row] for row in rows]
+
+    def __getitem__(self, index: int) -> list[float]:
+        return self._rows[index]
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __matmul__(self, other: "FakeMatrix") -> "FakeMatrix":
+        return FakeMatrix(
+            [
+                [sum(self._rows[r][k] * other._rows[k][c] for k in range(4)) for c in range(4)]
+                for r in range(4)
+            ]
+        )
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, FakeMatrix) and self._rows == other._rows
+
+    def copy(self) -> "FakeMatrix":
+        return FakeMatrix(self._rows)
+
+    def to_list(self) -> list[list[float]]:
+        return [list(row) for row in self._rows]
+
+
+def _axis_rotation(axis: str, angle: float) -> FakeMatrix:
+    c, s = math.cos(angle), math.sin(angle)
+    if axis == "X":
+        return FakeMatrix([[1, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1]])
+    if axis == "Y":
+        return FakeMatrix([[c, 0, s, 0], [0, 1, 0, 0], [-s, 0, c, 0], [0, 0, 0, 1]])
+    return FakeMatrix([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+
+
+def _quaternion_matrix(w: float, x: float, y: float, z: float) -> FakeMatrix:
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    if norm == 0.0:
+        return FakeMatrix()
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    return FakeMatrix(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 0],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 0],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), 0],
+            [0, 0, 0, 1],
+        ]
+    )
+
+
+def _rotation_matrix(obj: "FakeObject") -> FakeMatrix:
+    mode = obj.rotation_mode
+    if mode == "QUATERNION":
+        return _quaternion_matrix(*obj.rotation_quaternion)
+    if mode == "AXIS_ANGLE":
+        angle, x, y, z = obj.rotation_axis_angle
+        norm = math.sqrt(x * x + y * y + z * z)
+        if norm == 0.0:
+            return FakeMatrix()
+        half = angle / 2.0
+        s = math.sin(half) / norm
+        return _quaternion_matrix(math.cos(half), x * s, y * s, z * s)
+    angles = dict(zip("XYZ", obj.rotation_euler))
+    result = FakeMatrix()
+    # Blender の XYZ は X、Y、Z の順に回転を適用する。
+    for axis in mode:
+        result = _axis_rotation(axis, angles[axis]) @ result
+    return result
+
+
+def _basis(obj: "FakeObject") -> FakeMatrix:
+    x, y, z = obj.location
+    translation = FakeMatrix([[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1]])
+    sx, sy, sz = obj.scale
+    scale = FakeMatrix([[sx, 0, 0, 0], [0, sy, 0, 0], [0, 0, sz, 0], [0, 0, 0, 1]])
+    return translation @ _rotation_matrix(obj) @ scale
+
+
+def make_fake_mathutils() -> types.ModuleType:
+    module = types.ModuleType("mathutils")
+    module.Matrix = FakeMatrix
+    return module
 
 
 class _Props(dict):
@@ -75,7 +166,50 @@ class FakeObject(_Named):
         self.data = data
         self.type = "MESH" if isinstance(data, FakeMesh) else "EMPTY"
         self.location = (0.0, 0.0, 0.0)
-        self.parent = None
+        self.rotation_mode = "XYZ"
+        self.rotation_euler = (0.0, 0.0, 0.0)
+        self.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        self.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
+        self.scale = (1.0, 1.0, 1.0)
+        self._parent = None
+        self.parent_type = "OBJECT"
+        self._matrix_parent_inverse = FakeMatrix()
+        self.empty_display_type = "PLAIN_AXES"
+        self.empty_display_size = 1.0
+
+    @property
+    def parent(self):
+        return self._parent
+
+    @parent.setter
+    def parent(self, value) -> None:
+        # Blender と同じく、parent の代入で matrix_parent_inverse を単位行列へ戻す。
+        self._parent = value
+        self._matrix_parent_inverse = FakeMatrix()
+
+    @property
+    def matrix_parent_inverse(self) -> FakeMatrix:
+        return self._matrix_parent_inverse.copy()
+
+    @matrix_parent_inverse.setter
+    def matrix_parent_inverse(self, value) -> None:
+        self._matrix_parent_inverse = FakeMatrix(value)
+
+    @property
+    def matrix_basis(self) -> FakeMatrix:
+        return _basis(self)
+
+    @property
+    def matrix_local(self) -> FakeMatrix:
+        if self._parent is None:
+            return _basis(self)
+        return self._matrix_parent_inverse @ _basis(self)
+
+    @property
+    def matrix_world(self) -> FakeMatrix:
+        if self._parent is None:
+            return _basis(self)
+        return self._parent.matrix_world @ self._matrix_parent_inverse @ _basis(self)
 
 
 class _LinkList(list):
@@ -112,7 +246,13 @@ def make_fake_bpy() -> types.ModuleType:
     root = FakeCollection("Scene Collection")
     scene = types.SimpleNamespace(collection=root)
     module.data = data
-    module.context = types.SimpleNamespace(scene=scene, collection=root)
+    updates = {"count": 0}
+
+    def update() -> None:
+        updates["count"] += 1
+
+    view_layer = types.SimpleNamespace(update=update, updates=updates)
+    module.context = types.SimpleNamespace(scene=scene, collection=root, view_layer=view_layer)
     return module
 
 
@@ -122,7 +262,9 @@ def run_generated(source: str, bpy: types.ModuleType | None = None) -> tuple[dic
 
     fake = bpy or make_fake_bpy()
     previous = sys.modules.get("bpy")
+    previous_mathutils = sys.modules.get("mathutils")
     sys.modules["bpy"] = fake
+    sys.modules["mathutils"] = make_fake_mathutils()
     try:
         namespace: dict = {"__name__": "__main__"}
         exec(compile(source, "<generated>", "exec"), namespace)
@@ -131,4 +273,8 @@ def run_generated(source: str, bpy: types.ModuleType | None = None) -> tuple[dic
             sys.modules.pop("bpy", None)
         else:
             sys.modules["bpy"] = previous
+        if previous_mathutils is None:
+            sys.modules.pop("mathutils", None)
+        else:
+            sys.modules["mathutils"] = previous_mathutils
     return namespace, fake

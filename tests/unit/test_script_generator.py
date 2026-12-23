@@ -59,7 +59,7 @@ def test_script_is_self_contained() -> None:
             modules.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             modules.append(node.module)
-    assert modules == ["bpy"]
+    assert modules == ["bpy", "mathutils"]
     forbidden = (
         "fbx_to_blender_python",
         "import_scene",
@@ -123,16 +123,19 @@ def test_ir_is_not_modified() -> None:
     assert scene == before
 
 
-def test_unrestored_transform_and_parent_are_reported(capsys) -> None:
+def test_substituted_parent_is_reported(capsys) -> None:
     scene = weighted_mesh_scene()
     codes = [item.code for item in collect_diagnostics(scene)]
     assert codes[0] == "PARTIAL_SCENE_RECONSTRUCTION"
-    assert "TRANSFORM_NOT_RESTORED" in codes
-    assert "PARENT_NOT_RESTORED" in codes
+    assert "PARENT_SUBSTITUTED" in codes
+    assert "TRANSFORM_NOT_RESTORED" not in codes
+    assert "PARENT_NOT_RESTORED" not in codes
     source = PythonScriptGenerator().generate(scene)
     assert "完全なシーン再現ではありません" in source
     run_generated(source)
-    assert "PARTIAL_SCENE_RECONSTRUCTION" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "PARTIAL_SCENE_RECONSTRUCTION" in output
+    assert "OBJECT_SUBSTITUTED" in output
 
 
 def test_default_transform_is_not_reported() -> None:
