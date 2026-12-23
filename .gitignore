@@ -1,0 +1,10 @@
+/input/
+/output/
+/generated/
+/private_models/
+*.fbx
+*.blend
+*.blend1
+__pycache__/
+.venv/
+.pytest_cache/
