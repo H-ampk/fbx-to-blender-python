@@ -179,7 +179,7 @@ Blender 5.3.1 では、`FLOAT_COLOR` の要素へ `item.color = (...)` と代入
 | `COLOR_ATTRIBUTE_RENAMED` | カラー属性名が変更された |
 | `UV_PIN_NOT_EXTRACTED` | UV のピン留めを保持しない |
 
-復元できた表面情報には未復元警告を出さない。マテリアル、テクスチャ、アーマチュアなどの未復元診断は維持する。部分的にしか復元できない表面情報がある場合は `PARTIAL_SCENE_RECONSTRUCTION` を出す。
+復元できた表面情報には未復元警告を出さない。アーマチュアなどの未復元診断は維持する。部分的にしか復元できない表面情報がある場合は `PARTIAL_SCENE_RECONSTRUCTION` を出す。
 
 ## テスト
 
@@ -225,4 +225,4 @@ tracemalloc のピークには構文検証時のコンパイラ内部メモリ�
 - UV レイヤー名、順序、アクティブ UV、レンダリング用 UV は `MeshData.uv_layers` にある。
 - カラー属性名は `MeshData.color_attributes` にある。色はリニア色空間。
 - マテリアル復元は `restore_materials(meshes, objects, diagnostics)` に追加する。`main()` では表面情報の復元後に呼ばれる。
-- メッシュの面マテリアル番号 `material_indices` はまだ抽出していない。
+- マテリアルとスロットの復元は Issue #9 で実装した。詳細は [material_texture_reconstruction.md](material_texture_reconstruction.md) を参照する。

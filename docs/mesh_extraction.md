@@ -136,6 +136,6 @@ Blender 5.3.1 で、独自生成した 201 x 201 頂点の格子（頂点数 404
 ## 制約
 
 - 評価済みメッシュは抽出しない
-- マテリアルインデックスとスロットは後続 Issue まで空のままにする
+- マテリアルインデックスとスロットは Issue #9 で抽出する。詳細は [material_texture_reconstruction.md](material_texture_reconstruction.md) を参照する。
 - Transform の再構築は Issue #7 で扱う
 - 実際のモデルから生成した IR や JSON はリポジトリへ含めない

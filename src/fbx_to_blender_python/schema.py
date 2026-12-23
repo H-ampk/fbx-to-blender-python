@@ -33,11 +33,58 @@ IDENTITY_MATRIX_4X4: Mat4 = (
     (0.0, 0.0, 0.0, 1.0),
 )
 
+# 復元対象のシェーダーノード。Blender 5.3.1 で識別子の有効性を確認した。
+SUPPORTED_SHADER_NODES: tuple[str, ...] = (
+    "ShaderNodeBsdfPrincipled",
+    "ShaderNodeOutputMaterial",
+    "ShaderNodeTexImage",
+    "ShaderNodeNormalMap",
+    "ShaderNodeBump",
+    "ShaderNodeUVMap",
+    "ShaderNodeTexCoord",
+    "ShaderNodeMapping",
+    "ShaderNodeRGB",
+    "ShaderNodeValue",
+    "ShaderNodeMath",
+    "ShaderNodeMix",
+    "ShaderNodeValToRGB",
+    "ShaderNodeSeparateColor",
+    "ShaderNodeCombineColor",
+    "ShaderNodeAttribute",
+    "ShaderNodeVertexColor",
+    "ShaderNodeMixRGB",
+    "ShaderNodeSeparateXYZ",
+    "ShaderNodeCombineXYZ",
+    "ShaderNodeInvert",
+    "ShaderNodeEmission",
+    "ShaderNodeMixShader",
+    "ShaderNodeAddShader",
+    "ShaderNodeBsdfTransparent",
+    "ShaderNodeBsdfDiffuse",
+    "ShaderNodeVectorMath",
+    "ShaderNodeGamma",
+    "ShaderNodeHueSaturation",
+    "ShaderNodeBrightContrast",
+    "ShaderNodeClamp",
+    "ShaderNodeMapRange",
+    "ShaderNodeTangent",
+    "ShaderNodeFresnel",
+    "ShaderNodeLayerWeight",
+    "ShaderNodeDisplacement",
+    "NodeReroute",
+    "NodeFrame",
+)
+
+IMAGE_SOURCE_TYPES = ("EXTERNAL_FILE", "FBX_EMBEDDED", "PACKED", "GENERATED", "MISSING", "UNSUPPORTED", "UNKNOWN")
+IMAGE_STATUSES = ("AVAILABLE", "MISSING", "UNSUPPORTED", "FAILED")
+PAYLOAD_ENCODINGS = ("ORIGINAL_BYTES", "PIXEL_F32LE")
+
 ID_KINDS = (
     "object",
     "mesh",
     "material",
     "texture",
+    "payload",
     "armature",
     "bone",
     "vgroup",
@@ -149,6 +196,20 @@ class ObjectData:
     modifiers: list[ModifierData] = field(default_factory=list)
     custom_properties: dict[str, Any] = field(default_factory=dict)
     unsupported: dict[str, Any] = field(default_factory=dict)
+    # オブジェクトのマテリアルスロット。DATA / OBJECT リンクと空スロットを保持する。
+    # None は記録されていない旧 IR を表す。
+    material_slot_bindings: list["MaterialSlotData"] | None = None
+
+
+@dataclass
+class MaterialSlotData:
+    """マテリアルスロット。material_id が None の場合は空スロット。
+
+    link は DATA / OBJECT。メッシュ側のスロットは常に DATA。
+    """
+
+    link: str = "DATA"
+    material_id: str | None = None
 
 
 @dataclass
@@ -229,6 +290,8 @@ class MeshData:
     # None は記録されていない旧 IR を表す。
     sharp_edges: list[tuple[int, int]] | None = None
     seam_edges: list[tuple[int, int]] | None = None
+    # メッシュデータ側のマテリアルスロット。None は記録されていない旧 IR を表す。
+    material_slots: list[MaterialSlotData] | None = None
 
 
 @dataclass
@@ -240,8 +303,67 @@ class TextureReference:
 
 
 @dataclass
+class ShaderSocketData:
+    """シェーダーノードのソケット。
+
+    identifier は Blender のソケット識別子。利用できない場合は None。
+    default_value は入力値、または RGB / Value ノードの出力値。
+    is_linked は抽出時点で接続されていたかどうか。
+    """
+
+    index: int
+    name: str
+    identifier: str | None = None
+    socket_type: str = ""
+    default_value: Any = None
+    has_value: bool = False
+    is_linked: bool = False
+    enabled: bool = True
+    hide: bool = False
+
+
+@dataclass
+class ShaderNodeData:
+    """シェーダーノード。supported=False のノードは記録のみで復元しない。"""
+
+    node_id: str
+    node_type: str
+    name: str
+    label: str = ""
+    location: Vec2 = (0.0, 0.0)
+    supported: bool = True
+    inputs: list[ShaderSocketData] = field(default_factory=list)
+    outputs: list[ShaderSocketData] = field(default_factory=list)
+    properties: dict[str, Any] = field(default_factory=dict)
+    texture_id: str | None = None
+    parent_node_id: str | None = None
+    width: float | None = None
+    hide: bool = False
+    mute: bool = False
+    unsupported: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ShaderLinkData:
+    """ノード間の接続。ソケットは識別子を優先し、名前と番号を代替に使う。"""
+
+    from_node_id: str
+    to_node_id: str
+    from_socket_identifier: str | None = None
+    to_socket_identifier: str | None = None
+    from_socket_name: str = ""
+    to_socket_name: str = ""
+    from_socket_index: int | None = None
+    to_socket_index: int | None = None
+    from_socket_type: str = ""
+    to_socket_type: str = ""
+    is_muted: bool = False
+    is_valid: bool = True
+
+
+@dataclass
 class MaterialData:
-    """Principled 相当の要約。ノードグラフの完全再現は保証しない。"""
+    """マテリアル。nodes が None の場合はノードグラフ未抽出の旧 IR。"""
 
     material_id: str
     name: str
@@ -253,11 +375,35 @@ class MaterialData:
     texture_references: list[TextureReference] = field(default_factory=list)
     node_tree: dict[str, Any] | None = None
     unsupported: dict[str, Any] = field(default_factory=dict)
+    viewport_color: Vec4 | None = None
+    viewport_metallic: float | None = None
+    viewport_roughness: float | None = None
+    nodes_enabled: bool | None = None
+    use_backface_culling: bool | None = None
+    render_settings: dict[str, Any] | None = None
+    nodes: list[ShaderNodeData] | None = None
+    links: list[ShaderLinkData] | None = None
+    active_output_node_id: str | None = None
+
+
+@dataclass
+class ImagePayloadData:
+    """共有可能な画像バイト列。SHA-256 で重複を検出する。
+
+    encoding は ORIGINAL_BYTES または PIXEL_F32LE。
+    """
+
+    payload_id: str
+    sha256: str
+    data: str
+    size_bytes: int
+    encoding: str = "ORIGINAL_BYTES"
+    file_format: str | None = None
 
 
 @dataclass
 class TextureData:
-    """テクスチャのメタデータ。画像本体の抽出と埋め込みは後続 Issue。"""
+    """Blender の画像データブロック。画像本体は payload_id で参照する。"""
 
     texture_id: str
     name: str
@@ -269,6 +415,15 @@ class TextureData:
     embedded_data: str | None = None
     relative_path: str | None = None
     unsupported: dict[str, Any] = field(default_factory=dict)
+    alpha_mode: str | None = None
+    channels: int | None = None
+    bit_depth: int | None = None
+    is_float: bool | None = None
+    payload_id: str | None = None
+    status: str | None = None
+    color_space_interop: str | None = None
+    generated: dict[str, Any] | None = None
+    use_fake_user: bool | None = None
 
 
 @dataclass
@@ -332,6 +487,7 @@ class SceneData:
     animations: list[AnimationCurveData] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
     unsupported: dict[str, Any] = field(default_factory=dict)
+    image_payloads: list[ImagePayloadData] = field(default_factory=list)
 
 
 def empty_scene(*, generator_version: str = "") -> SceneData:

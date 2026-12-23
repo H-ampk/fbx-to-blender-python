@@ -32,8 +32,8 @@ FBX
 | `src/fbx_to_blender_python/importer.py` | FBX の検証、標準インポーター呼び出し、インポート結果の要約 |
 | `src/fbx_to_blender_python/schema.py` | 中間データ構造 |
 | `src/fbx_to_blender_python/serialization.py` | 中間データの辞書 / JSON 変換 |
-| `src/fbx_to_blender_python/extractors/` | メッシュ、UV、法線、カラー属性、オブジェクト、Transform の抽出。マテリアル、テクスチャ、アーマチュア詳細、ウェイト、シェイプキーは後続 Issue |
-| `src/fbx_to_blender_python/generators/` | メッシュ、表面情報、オブジェクト、Transform、親子関係の再構築コード、最終スクリプトの生成。詳細は [code_generation.md](code_generation.md)、[transform_reconstruction.md](transform_reconstruction.md)、[surface_attributes.md](surface_attributes.md) |
+| `src/fbx_to_blender_python/extractors/` | メッシュ、UV、法線、カラー属性、マテリアル、テクスチャ、オブジェクト、Transform の抽出。アーマチュア詳細、ウェイト、シェイプキーは後続 Issue |
+| `src/fbx_to_blender_python/generators/` | メッシュ、表面情報、オブジェクト、Transform、親子関係の再構築コード、最終スクリプトの生成。詳細は [code_generation.md](code_generation.md)、[transform_reconstruction.md](transform_reconstruction.md)、[surface_attributes.md](surface_attributes.md)、[material_texture_reconstruction.md](material_texture_reconstruction.md) |
 | `src/fbx_to_blender_python/validator.py` | 中間データの参照整合性検証。モデル比較は Issue M |
 | `tests/unit/` | Blender 非依存の単体テスト |
 | `tests/integration/` | Blender 上の統合テスト |
@@ -57,7 +57,7 @@ FBX
 
 メッシュの再構築には、原則として `bpy.data.meshes.new()` と `mesh.from_pydata()` を使う。
 
-生成スクリプトは自己完結を目指す。テクスチャは最終的に埋め込みを目標とする。FBX に含まれない独自シェーダーや外部マテリアルの完全復元は保証しない。
+生成スクリプトは自己完結を目指す。テクスチャは Base64 で埋め込む。FBX に含まれない独自シェーダーや外部マテリアルの完全復元は保証しない。
 
 ## 検証
 

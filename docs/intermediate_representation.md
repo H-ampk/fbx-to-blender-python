@@ -119,9 +119,9 @@ Basis と相対シェイプキーを表現する。`coordinates` はメッシュ
 
 ## マテリアルとテクスチャ
 
-マテリアルは Principled 相当の要約（ベースカラー、メタリック、ラフネス、アルファ、エミッション）とテクスチャ参照を持つ。`node_tree` は将来のノード保持用であり、この段階で Blender マテリアルの完全再現は保証しない。
+マテリアルは Principled 相当の要約（ベースカラー、メタリック、ラフネス、アルファ、エミッション）とテクスチャ参照を持つ。Issue #9 以降は `nodes` と `links` に対応シェーダーノードと接続を保持する。旧形式の `node_tree` は復元しない。詳細は [material_texture_reconstruction.md](material_texture_reconstruction.md) を参照する。
 
-テクスチャは形式、色空間、解像度、ソース種別を持つ。`embedded_data` は将来 Base64 などで画像を埋め込むための欄である。画像の抽出と埋め込みは後続 Issue で実装する。個人環境の絶対パスは持たず、必要なら相対パスのみを `relative_path` に入れる。
+テクスチャは形式、色空間、解像度、ソース種別を持つ。画像本体は `SceneData.image_payloads` に Base64 で保持し、`payload_id` で参照する。旧形式の `embedded_data` も復元できる。個人環境の絶対パスは持たず、必要なら相対パスのみを `relative_path` に入れる。
 
 ## アニメーション
 

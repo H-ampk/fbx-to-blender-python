@@ -18,6 +18,8 @@ from fbx_to_blender_python.extractors.helpers import (
     mesh_sort_key,
     object_sort_key,
 )
+from fbx_to_blender_python.extractors.helpers import extracted_payload
+from fbx_to_blender_python.extractors.material import MaterialExtractor, check_attribute_references
 from fbx_to_blender_python.extractors.mesh import MeshExtractor
 from fbx_to_blender_python.extractors.object import ExtractContext, ObjectExtractor
 from fbx_to_blender_python.importer import ImportResult, classify_object_type
@@ -98,7 +100,7 @@ class SceneExtractor:
             diagnostic(
                 "WARNING",
                 "DEFERRED_FEATURES_NOT_EXTRACTED",
-                "マテリアル、テクスチャ、アーマチュア詳細、ウェイト、シェイプキー、"
+                "アーマチュア詳細、ウェイト、シェイプキー、"
                 "アニメーション、カメラ・ライト詳細は今回の抽出対象外です。",
                 features=list(DEFERRED_FEATURES),
             )
@@ -115,6 +117,38 @@ class SceneExtractor:
         extracted_objects = [
             self._object_extractor.extract(obj, context) for obj in sorted_objects
         ]
+        material_extractor = MaterialExtractor(source_format=source_format)
+        blender_meshes = [mesh for _, mesh in mesh_entries]
+        material_extractor.collect(blender_meshes, sorted_objects, object_id_by_key)
+        for item in material_extractor.diagnostics:
+            context.add_diagnostic(item)
+        usages: dict[str, list[tuple[str, set[str], set[str]]]] = {}
+        mesh_data_by_id = {mesh.mesh_id: mesh for mesh in meshes}
+        for (_, blender_mesh), mesh_data in zip(mesh_entries, meshes):
+            slots = material_extractor.mesh_slots(blender_mesh)
+            mesh_data.material_slots = slots
+            mesh_data.unsupported["materials"] = extracted_payload(present=bool(slots), count=len(slots))
+            uv_names = {layer.name for layer in mesh_data.uv_layers}
+            color_names = {attribute.name for attribute in mesh_data.color_attributes}
+            for slot in slots:
+                if slot.material_id is not None:
+                    usages.setdefault(slot.material_id, []).append((mesh_data.mesh_id, uv_names, color_names))
+        for blender_obj, obj_data in zip(sorted_objects, extracted_objects):
+            if obj_data.object_type != "MESH" or obj_data.data_id is None:
+                continue
+            bindings = material_extractor.object_slots(blender_obj)
+            obj_data.material_slot_bindings = bindings
+            obj_data.unsupported["materials"] = extracted_payload(present=bool(bindings), slot_count=len(bindings))
+            mesh_data = mesh_data_by_id.get(obj_data.data_id)
+            if mesh_data is None:
+                continue
+            uv_names = {layer.name for layer in mesh_data.uv_layers}
+            color_names = {attribute.name for attribute in mesh_data.color_attributes}
+            for slot in bindings:
+                if slot.link == "OBJECT" and slot.material_id is not None:
+                    usages.setdefault(slot.material_id, []).append((mesh_data.mesh_id, uv_names, color_names))
+        for item in check_attribute_references(material_extractor.materials, usages):
+            context.add_diagnostic(item)
         return SceneData(
             metadata=Metadata(
                 generator_version=_generator_version(),
@@ -123,8 +157,11 @@ class SceneExtractor:
             ),
             objects=extracted_objects,
             meshes=meshes,
+            materials=material_extractor.materials,
+            textures=material_extractor.textures,
             armatures=armatures,
             diagnostics=list(context.diagnostics),
+            image_payloads=material_extractor.payloads,
             unsupported={
                 "deferred_features": deferred_payload(
                     present=True,
@@ -140,7 +177,6 @@ class SceneExtractor:
         unsupported = mesh_data.unsupported
         for feature, code, message in (
             ("uv_layers", "UV_NOT_EXTRACTED", f"メッシュ {mesh_data.name} の UV は未抽出です。"),
-            ("materials", "MESH_MATERIALS_NOT_EXTRACTED", f"メッシュ {mesh_data.name} のマテリアルは未抽出です。"),
             ("color_attributes", "COLOR_ATTRIBUTES_NOT_EXTRACTED", f"メッシュ {mesh_data.name} の頂点カラーは未抽出です。"),
             ("shape_keys", "SHAPE_KEYS_NOT_EXTRACTED", f"メッシュ {mesh_data.name} のシェイプキーは未抽出です。"),
             ("custom_normals", "CUSTOM_NORMALS_NOT_EXTRACTED", f"メッシュ {mesh_data.name} のカスタム法線は未抽出です。"),

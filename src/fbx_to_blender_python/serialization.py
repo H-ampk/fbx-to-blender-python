@@ -14,14 +14,19 @@ from fbx_to_blender_python.schema import (
     BoneData,
     ColorAttributeData,
     Diagnostic,
+    ImagePayloadData,
     KeyframeData,
     MaterialData,
+    MaterialSlotData,
     MeshData,
     Metadata,
     ModifierData,
     NormalData,
     ObjectData,
     SceneData,
+    ShaderLinkData,
+    ShaderNodeData,
+    ShaderSocketData,
     ShapeKeyData,
     TextureData,
     TextureReference,
@@ -360,6 +365,7 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
         "modifiers",
         "custom_properties",
         "unsupported",
+        "material_slot_bindings",
     }
     object_type = _as_str(_require_key(mapping, "object_type", path), f"{path}.object_type")
     original_type = _as_str(mapping.get("original_type", object_type), f"{path}.original_type")
@@ -390,7 +396,24 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
         ],
         custom_properties=_as_dict(mapping.get("custom_properties", {}), f"{path}.custom_properties"),
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        material_slot_bindings=_optional_slots(mapping.get("material_slot_bindings"), f"{path}.material_slot_bindings"),
     )
+
+
+def _optional_slots(value: Any, path: str) -> list[MaterialSlotData] | None:
+    if value is None:
+        return None
+    slots: list[MaterialSlotData] = []
+    for index, item in enumerate(_require_list(value, path)):
+        item_path = f"{path}[{index}]"
+        mapping = _require_mapping(item, item_path)
+        slots.append(
+            MaterialSlotData(
+                link=_as_str(mapping.get("link", "DATA"), f"{item_path}.link"),
+                material_id=_as_optional_str(mapping.get("material_id"), f"{item_path}.material_id"),
+            )
+        )
+    return slots
 
 
 def uv_layer_from_dict(data: Any, path: str) -> UVLayerData:
@@ -511,6 +534,7 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
         "unsupported",
         "sharp_edges",
         "seam_edges",
+        "material_slots",
     }
     faces: list[list[int]] = []
     for face_index, face in enumerate(_require_list(mapping.get("faces", []), f"{path}.faces")):
@@ -577,6 +601,7 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
         sharp_edges=_as_optional_pairs(mapping.get("sharp_edges"), f"{path}.sharp_edges"),
         seam_edges=_as_optional_pairs(mapping.get("seam_edges"), f"{path}.seam_edges"),
+        material_slots=_optional_slots(mapping.get("material_slots"), f"{path}.material_slots"),
     )
 
 
@@ -601,8 +626,21 @@ def material_from_dict(data: Any, path: str) -> MaterialData:
         "texture_references",
         "node_tree",
         "unsupported",
+        "viewport_color",
+        "viewport_metallic",
+        "viewport_roughness",
+        "nodes_enabled",
+        "use_backface_culling",
+        "render_settings",
+        "nodes",
+        "links",
+        "active_output_node_id",
     }
     node_tree = mapping.get("node_tree")
+    viewport_color = mapping.get("viewport_color")
+    render_settings = mapping.get("render_settings")
+    nodes = mapping.get("nodes")
+    links = mapping.get("links")
     unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
     defaults = MaterialData(material_id="tmp", name="tmp")
     return MaterialData(
@@ -621,6 +659,127 @@ def material_from_dict(data: Any, path: str) -> MaterialData:
         ],
         node_tree=None if node_tree is None else _as_dict(node_tree, f"{path}.node_tree"),
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        viewport_color=None if viewport_color is None else _as_vec4(viewport_color, f"{path}.viewport_color"),
+        viewport_metallic=_optional_float(mapping.get("viewport_metallic"), f"{path}.viewport_metallic"),
+        viewport_roughness=_optional_float(mapping.get("viewport_roughness"), f"{path}.viewport_roughness"),
+        nodes_enabled=_as_optional_bool(mapping.get("nodes_enabled"), f"{path}.nodes_enabled"),
+        use_backface_culling=_as_optional_bool(mapping.get("use_backface_culling"), f"{path}.use_backface_culling"),
+        render_settings=None if render_settings is None else _as_dict(render_settings, f"{path}.render_settings"),
+        nodes=None
+        if nodes is None
+        else [
+            shader_node_from_dict(item, f"{path}.nodes[{index}]")
+            for index, item in enumerate(_require_list(nodes, f"{path}.nodes"))
+        ],
+        links=None
+        if links is None
+        else [
+            shader_link_from_dict(item, f"{path}.links[{index}]")
+            for index, item in enumerate(_require_list(links, f"{path}.links"))
+        ],
+        active_output_node_id=_as_optional_str(mapping.get("active_output_node_id"), f"{path}.active_output_node_id"),
+    )
+
+
+def _optional_float(value: Any, path: str) -> float | None:
+    if value is None:
+        return None
+    return _as_float(value, path)
+
+
+def _optional_int(value: Any, path: str) -> int | None:
+    if value is None:
+        return None
+    return _as_int(value, path)
+
+
+def shader_socket_from_dict(data: Any, path: str) -> ShaderSocketData:
+    mapping = _require_mapping(data, path)
+    return ShaderSocketData(
+        index=_as_int(_require_key(mapping, "index", path), f"{path}.index"),
+        name=_as_str(mapping.get("name", ""), f"{path}.name"),
+        identifier=_as_optional_str(mapping.get("identifier"), f"{path}.identifier"),
+        socket_type=_as_str(mapping.get("socket_type", ""), f"{path}.socket_type"),
+        default_value=_restore_plain(mapping.get("default_value"), f"{path}.default_value"),
+        has_value=_as_bool(mapping.get("has_value", False), f"{path}.has_value"),
+        is_linked=_as_bool(mapping.get("is_linked", False), f"{path}.is_linked"),
+        enabled=_as_bool(mapping.get("enabled", True), f"{path}.enabled"),
+        hide=_as_bool(mapping.get("hide", False), f"{path}.hide"),
+    )
+
+
+def shader_node_from_dict(data: Any, path: str) -> ShaderNodeData:
+    mapping = _require_mapping(data, path)
+    known = {
+        "node_id",
+        "node_type",
+        "name",
+        "label",
+        "location",
+        "supported",
+        "inputs",
+        "outputs",
+        "properties",
+        "texture_id",
+        "parent_node_id",
+        "width",
+        "hide",
+        "mute",
+        "unsupported",
+    }
+    unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
+    return ShaderNodeData(
+        node_id=_as_str(_require_key(mapping, "node_id", path), f"{path}.node_id"),
+        node_type=_as_str(_require_key(mapping, "node_type", path), f"{path}.node_type"),
+        name=_as_str(mapping.get("name", ""), f"{path}.name"),
+        label=_as_str(mapping.get("label", ""), f"{path}.label"),
+        location=_as_vec2(mapping.get("location", [0.0, 0.0]), f"{path}.location"),
+        supported=_as_bool(mapping.get("supported", True), f"{path}.supported"),
+        inputs=[
+            shader_socket_from_dict(item, f"{path}.inputs[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("inputs", []), f"{path}.inputs"))
+        ],
+        outputs=[
+            shader_socket_from_dict(item, f"{path}.outputs[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("outputs", []), f"{path}.outputs"))
+        ],
+        properties=_as_dict(mapping.get("properties", {}), f"{path}.properties"),
+        texture_id=_as_optional_str(mapping.get("texture_id"), f"{path}.texture_id"),
+        parent_node_id=_as_optional_str(mapping.get("parent_node_id"), f"{path}.parent_node_id"),
+        width=_optional_float(mapping.get("width"), f"{path}.width"),
+        hide=_as_bool(mapping.get("hide", False), f"{path}.hide"),
+        mute=_as_bool(mapping.get("mute", False), f"{path}.mute"),
+        unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+    )
+
+
+def shader_link_from_dict(data: Any, path: str) -> ShaderLinkData:
+    mapping = _require_mapping(data, path)
+    return ShaderLinkData(
+        from_node_id=_as_str(_require_key(mapping, "from_node_id", path), f"{path}.from_node_id"),
+        to_node_id=_as_str(_require_key(mapping, "to_node_id", path), f"{path}.to_node_id"),
+        from_socket_identifier=_as_optional_str(mapping.get("from_socket_identifier"), f"{path}.from_socket_identifier"),
+        to_socket_identifier=_as_optional_str(mapping.get("to_socket_identifier"), f"{path}.to_socket_identifier"),
+        from_socket_name=_as_str(mapping.get("from_socket_name", ""), f"{path}.from_socket_name"),
+        to_socket_name=_as_str(mapping.get("to_socket_name", ""), f"{path}.to_socket_name"),
+        from_socket_index=_optional_int(mapping.get("from_socket_index"), f"{path}.from_socket_index"),
+        to_socket_index=_optional_int(mapping.get("to_socket_index"), f"{path}.to_socket_index"),
+        from_socket_type=_as_str(mapping.get("from_socket_type", ""), f"{path}.from_socket_type"),
+        to_socket_type=_as_str(mapping.get("to_socket_type", ""), f"{path}.to_socket_type"),
+        is_muted=_as_bool(mapping.get("is_muted", False), f"{path}.is_muted"),
+        is_valid=_as_bool(mapping.get("is_valid", True), f"{path}.is_valid"),
+    )
+
+
+def image_payload_from_dict(data: Any, path: str) -> ImagePayloadData:
+    mapping = _require_mapping(data, path)
+    return ImagePayloadData(
+        payload_id=_as_str(_require_key(mapping, "payload_id", path), f"{path}.payload_id"),
+        sha256=_as_str(_require_key(mapping, "sha256", path), f"{path}.sha256"),
+        data=_as_str(_require_key(mapping, "data", path), f"{path}.data"),
+        size_bytes=_as_int(_require_key(mapping, "size_bytes", path), f"{path}.size_bytes"),
+        encoding=_as_str(mapping.get("encoding", "ORIGINAL_BYTES"), f"{path}.encoding"),
+        file_format=_as_optional_str(mapping.get("file_format"), f"{path}.file_format"),
     )
 
 
@@ -637,8 +796,18 @@ def texture_from_dict(data: Any, path: str) -> TextureData:
         "embedded_data",
         "relative_path",
         "unsupported",
+        "alpha_mode",
+        "channels",
+        "bit_depth",
+        "is_float",
+        "payload_id",
+        "status",
+        "color_space_interop",
+        "generated",
+        "use_fake_user",
     }
     width = mapping.get("width")
+    generated = mapping.get("generated")
     height = mapping.get("height")
     unsupported = _as_dict(mapping.get("unsupported", {}), f"{path}.unsupported")
     return TextureData(
@@ -652,6 +821,15 @@ def texture_from_dict(data: Any, path: str) -> TextureData:
         embedded_data=_as_optional_str(mapping.get("embedded_data"), f"{path}.embedded_data"),
         relative_path=_as_optional_str(mapping.get("relative_path"), f"{path}.relative_path"),
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        alpha_mode=_as_optional_str(mapping.get("alpha_mode"), f"{path}.alpha_mode"),
+        channels=_optional_int(mapping.get("channels"), f"{path}.channels"),
+        bit_depth=_optional_int(mapping.get("bit_depth"), f"{path}.bit_depth"),
+        is_float=_as_optional_bool(mapping.get("is_float"), f"{path}.is_float"),
+        payload_id=_as_optional_str(mapping.get("payload_id"), f"{path}.payload_id"),
+        status=_as_optional_str(mapping.get("status"), f"{path}.status"),
+        color_space_interop=_as_optional_str(mapping.get("color_space_interop"), f"{path}.color_space_interop"),
+        generated=None if generated is None else _as_dict(generated, f"{path}.generated"),
+        use_fake_user=_as_optional_bool(mapping.get("use_fake_user"), f"{path}.use_fake_user"),
     )
 
 
@@ -754,6 +932,7 @@ def scene_from_dict(data: Any, *, check_version: bool = True) -> SceneData:
         "animations",
         "diagnostics",
         "unsupported",
+        "image_payloads",
     }
     unsupported = _as_dict(mapping.get("unsupported", {}), "scene.unsupported")
     return SceneData(
@@ -789,6 +968,10 @@ def scene_from_dict(data: Any, *, check_version: bool = True) -> SceneData:
             )
         ],
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        image_payloads=[
+            image_payload_from_dict(item, f"image_payloads[{index}]")
+            for index, item in enumerate(_require_list(mapping.get("image_payloads", []), "image_payloads"))
+        ],
     )
 
 
