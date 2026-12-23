@@ -2,7 +2,7 @@
 
 ## 役割
 
-`src/fbx_to_blender_python/importer.py` は、後続の抽出処理が使う入力基盤です。Blender 標準の `bpy.ops.import_scene.fbx()` で FBX を読み込み、今回追加されたオブジェクトだけを返します。頂点座標、UV、ウェイトの抽出は Issue #4 以降です。
+`src/fbx_to_blender_python/importer.py` は、後続の抽出処理が使う入力基盤です。Blender 標準の `bpy.ops.import_scene.fbx()` で FBX を読み込み、今回追加されたオブジェクトだけを返します。頂点座標、UV、ウェイトの抽出は Issue #5 以降です。中間データ構造は Issue #4 で定義しています。
 
 ## 実行環境
 

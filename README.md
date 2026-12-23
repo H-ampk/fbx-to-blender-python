@@ -10,7 +10,7 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-Blender CLI、独自モデルの FBX 往復、FBX インポーターを Blender 5.3.1 で確認済みです。頂点抽出や再構築コード生成は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md) を参照してください。
+Blender CLI、独自モデルの FBX 往復、FBX インポーターを Blender 5.3.1 で確認済みです。中間データ構造は通常の Python で扱えます。頂点抽出や再構築コード生成は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md) と [docs/intermediate_representation.md](docs/intermediate_representation.md) を参照してください。
 
 ## 対応環境
 
@@ -64,7 +64,7 @@ Windows では、`blender.exe` のフルパスを指定してください。
 7. 新規 Blender シーンで生成コードを実行する
 8. 元のモデルと再構築されたモデルを比較する
 
-データ抽出処理とコード生成処理は分離します。詳細は [docs/architecture.md](docs/architecture.md) と [docs/roadmap.md](docs/roadmap.md) を参照してください。
+データ抽出処理とコード生成処理は分離します。詳細は [docs/architecture.md](docs/architecture.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/roadmap.md](docs/roadmap.md) を参照してください。
 
 ## 開発
 

@@ -15,9 +15,10 @@ FBX
   -> importer.py          Blender 上で FBX を読み込む
   -> extractors/          bpy オブジェクトから情報を取り出す
   -> schema.py            中間データ構造
+  -> serialization.py     中間データの JSON 変換
   -> generators/          中間データから Python コードを組み立てる
   -> 出力 .py             元 FBX なしで実行できるスクリプト
-  -> validator.py         元モデルと再構築モデルを比較する
+  -> validator.py         中間データの参照整合性検証。モデル比較は Issue M
 ```
 
 抽出側は Blender 実行環境に依存する。生成側と中間データの一部は、Blender なしの単体テスト対象にする。
@@ -30,9 +31,10 @@ FBX
 | `src/fbx_to_blender_python/blender_cli.py` | 通常の Python から Blender CLI を起動する |
 | `src/fbx_to_blender_python/importer.py` | FBX の検証、標準インポーター呼び出し、インポート結果の要約 |
 | `src/fbx_to_blender_python/schema.py` | 中間データ構造 |
+| `src/fbx_to_blender_python/serialization.py` | 中間データの辞書 / JSON 変換 |
 | `src/fbx_to_blender_python/extractors/` | メッシュ、マテリアル、テクスチャ、アーマチュア、ウェイト、シェイプキーの抽出 |
 | `src/fbx_to_blender_python/generators/` | 各データの再構築コードと最終スクリプトの生成 |
-| `src/fbx_to_blender_python/validator.py` | 変換精度の比較 |
+| `src/fbx_to_blender_python/validator.py` | 中間データの参照整合性検証。モデル比較は Issue M |
 | `tests/unit/` | Blender 非依存の単体テスト |
 | `tests/integration/` | Blender 上の統合テスト |
 | `tests/fixtures/` | 必要最小限の補助データ。FBX は原則置かない |
@@ -49,7 +51,7 @@ FBX
 - ボーン、レストポーズ、頂点グループ、ウェイト
 - シェイプキー、アニメーション
 
-詳細なフィールド定義は Issue C で行う。
+詳細なフィールド定義は [intermediate_representation.md](intermediate_representation.md) を参照する。
 
 ## 生成コード
 
