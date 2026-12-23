@@ -108,6 +108,331 @@ def _detect_cycles(parents: dict[str, str | None]) -> list[list[str]]:
     return cycles
 
 
+MAX_UV_LAYERS = 8
+SUPPORTED_COLOR_TYPES = ("FLOAT_COLOR", "BYTE_COLOR")
+SUPPORTED_COLOR_DOMAINS = ("POINT", "CORNER")
+NORMAL_DOMAINS = ("VERTEX", "LOOP", "FACE")
+INT16_MIN = -32768
+INT16_MAX = 32767
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_vector(
+    result: ValidationResult,
+    vector: object,
+    size: int,
+    *,
+    dimension_code: str,
+    finite_code: str,
+    label: str,
+    context: dict[str, object],
+) -> None:
+    try:
+        length = len(vector)  # type: ignore[arg-type]
+    except TypeError:
+        length = -1
+    if length != size:
+        result.add("ERROR", dimension_code, f"{label} は {size} 成分である必要があります。", **context)
+        return
+    for component in vector:  # type: ignore[union-attr]
+        if not _is_number(component) or not _finite(float(component)):
+            result.add("ERROR", finite_code, f"{label} に非有限値または数値以外の値があります。", **context)
+            return
+
+
+def _check_names(result: ValidationResult, mesh: MeshData, names: list[str], code: str, label: str) -> None:
+    for duplicate in _collect_duplicate_ids(names):
+        result.add(
+            "ERROR",
+            code,
+            f"メッシュ {mesh.mesh_id} の {label} 名が重複しています: {duplicate}",
+            mesh_id=mesh.mesh_id,
+            name=duplicate,
+        )
+    for name in names:
+        if not isinstance(name, str) or not name:
+            result.add(
+                "ERROR",
+                "INVALID_ATTRIBUTE_NAME",
+                f"メッシュ {mesh.mesh_id} の {label} 名が空または文字列ではありません。",
+                mesh_id=mesh.mesh_id,
+            )
+
+
+def _check_selection(
+    result: ValidationResult,
+    mesh: MeshData,
+    flags: list[bool],
+    code: str,
+    label: str,
+) -> None:
+    count = sum(1 for flag in flags if flag)
+    if count > 1:
+        result.add(
+            "ERROR",
+            code,
+            f"メッシュ {mesh.mesh_id} の {label} が複数指定されています。",
+            mesh_id=mesh.mesh_id,
+            count=count,
+        )
+
+
+def _check_edge_pairs(
+    result: ValidationResult,
+    mesh: MeshData,
+    pairs: list[tuple[int, int]] | None,
+    known: set[tuple[int, int]],
+    code: str,
+    label: str,
+) -> None:
+    if pairs is None:
+        return
+    vertex_count = len(mesh.vertices)
+    for pair_index, pair in enumerate(pairs):
+        if len(pair) != 2:
+            result.add(
+                "ERROR",
+                code,
+                f"メッシュ {mesh.mesh_id} の {label} {pair_index} は 2 頂点である必要があります。",
+                mesh_id=mesh.mesh_id,
+                pair_index=pair_index,
+            )
+            continue
+        a, b = pair
+        if any(isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= vertex_count for index in (a, b)):
+            result.add(
+                "ERROR",
+                code,
+                f"メッシュ {mesh.mesh_id} の {label} {pair_index} が不正な頂点を参照しています。",
+                mesh_id=mesh.mesh_id,
+                pair_index=pair_index,
+            )
+            continue
+        key = (a, b) if a <= b else (b, a)
+        if key not in known:
+            result.add(
+                "WARNING",
+                code,
+                f"メッシュ {mesh.mesh_id} の {label} {pair_index} に対応する辺がありません。",
+                mesh_id=mesh.mesh_id,
+                pair_index=pair_index,
+            )
+
+
+def _validate_surface(result: ValidationResult, mesh: MeshData) -> None:
+    """UV、法線、カラー属性を検証する。値は修正しない。"""
+    vertex_count = len(mesh.vertices)
+    loop_count = _loop_count(mesh)
+
+    _check_names(result, mesh, [layer.name for layer in mesh.uv_layers], "DUPLICATE_UV_LAYER_NAME", "UV レイヤー")
+    if len(mesh.uv_layers) > MAX_UV_LAYERS:
+        result.add(
+            "WARNING",
+            "UV_LAYER_LIMIT_EXCEEDED",
+            f"メッシュ {mesh.mesh_id} の UV レイヤー数 {len(mesh.uv_layers)} は Blender の上限 {MAX_UV_LAYERS} を超えています。",
+            mesh_id=mesh.mesh_id,
+        )
+    for layer in mesh.uv_layers:
+        if len(layer.coordinates) != loop_count:
+            result.add(
+                "ERROR",
+                "UV_LOOP_COUNT_MISMATCH",
+                f"メッシュ {mesh.mesh_id} の UV レイヤー {layer.name} の座標数と面コーナー数が一致しません。",
+                mesh_id=mesh.mesh_id,
+                uv_layer=layer.name,
+                expected=loop_count,
+                actual=len(layer.coordinates),
+            )
+        for corner_index, coordinate in enumerate(layer.coordinates):
+            _check_vector(
+                result,
+                coordinate,
+                2,
+                dimension_code="INVALID_UV_DIMENSION",
+                finite_code="NON_FINITE_UV",
+                label=f"メッシュ {mesh.mesh_id} の UV レイヤー {layer.name} のコーナー {corner_index}",
+                context={"mesh_id": mesh.mesh_id, "uv_layer": layer.name, "corner_index": corner_index},
+            )
+    _check_selection(result, mesh, [layer.active for layer in mesh.uv_layers], "MULTIPLE_ACTIVE_UV_LAYERS", "アクティブ UV レイヤー")
+    _check_selection(
+        result,
+        mesh,
+        [layer.active_render for layer in mesh.uv_layers],
+        "MULTIPLE_RENDER_UV_LAYERS",
+        "レンダリング用 UV レイヤー",
+    )
+
+    known_edges: set[tuple[int, int]] = set()
+    for edge in mesh.edges:
+        if len(edge) == 2:
+            a, b = edge
+            known_edges.add((a, b) if a <= b else (b, a))
+    for face in mesh.faces:
+        for position in range(len(face)):
+            a, b = face[position], face[(position + 1) % len(face)]
+            known_edges.add((a, b) if a <= b else (b, a))
+    _check_edge_pairs(result, mesh, mesh.sharp_edges, known_edges, "INVALID_SHARP_EDGE", "シャープエッジ")
+    _check_edge_pairs(result, mesh, mesh.seam_edges, known_edges, "INVALID_SEAM_EDGE", "UV シーム")
+
+    normals = mesh.normals
+    if normals is not None:
+        expected = {
+            "VERTEX": vertex_count,
+            "LOOP": loop_count,
+            "FACE": len(mesh.faces),
+        }.get(normals.domain)
+        if expected is None:
+            result.add(
+                "WARNING",
+                "UNKNOWN_NORMAL_DOMAIN",
+                f"メッシュ {mesh.mesh_id} の法線 domain が未知です: {normals.domain}",
+                mesh_id=mesh.mesh_id,
+            )
+        elif len(normals.vectors) != expected:
+            result.add(
+                "ERROR",
+                "NORMAL_COUNT_MISMATCH",
+                f"メッシュ {mesh.mesh_id} の法線数が domain {normals.domain} と一致しません。",
+                mesh_id=mesh.mesh_id,
+                expected=expected,
+                actual=len(normals.vectors),
+            )
+        for normal_index, vector in enumerate(normals.vectors):
+            _check_vector(
+                result,
+                vector,
+                3,
+                dimension_code="INVALID_NORMAL_DIMENSION",
+                finite_code="NON_FINITE_NORMAL",
+                label=f"メッシュ {mesh.mesh_id} の法線 {normal_index}",
+                context={"mesh_id": mesh.mesh_id, "normal_index": normal_index},
+            )
+        if normals.custom is not None and not isinstance(normals.custom, bool):
+            result.add(
+                "ERROR",
+                "INVALID_NORMAL_CUSTOM_FLAG",
+                f"メッシュ {mesh.mesh_id} の法線 custom は真偽値である必要があります。",
+                mesh_id=mesh.mesh_id,
+            )
+        encoded = normals.encoded_custom_normals
+        if encoded is not None:
+            if normals.custom is not True:
+                result.add(
+                    "ERROR",
+                    "UNEXPECTED_CUSTOM_NORMAL_ENCODING",
+                    f"メッシュ {mesh.mesh_id} はカスタム法線ではないのに、カスタム法線の内部表現を持っています。",
+                    mesh_id=mesh.mesh_id,
+                )
+            if len(encoded) != loop_count:
+                result.add(
+                    "ERROR",
+                    "CUSTOM_NORMAL_ENCODING_COUNT_MISMATCH",
+                    f"メッシュ {mesh.mesh_id} のカスタム法線内部表現の数と面コーナー数が一致しません。",
+                    mesh_id=mesh.mesh_id,
+                    expected=loop_count,
+                    actual=len(encoded),
+                )
+            for encoded_index, pair in enumerate(encoded):
+                valid = len(pair) == 2 and all(
+                    isinstance(value, int) and not isinstance(value, bool) and INT16_MIN <= value <= INT16_MAX
+                    for value in pair
+                )
+                if not valid:
+                    result.add(
+                        "ERROR",
+                        "INVALID_CUSTOM_NORMAL_ENCODING",
+                        f"メッシュ {mesh.mesh_id} のカスタム法線内部表現 {encoded_index} が不正です。",
+                        mesh_id=mesh.mesh_id,
+                        encoded_index=encoded_index,
+                    )
+                    break
+        if normals.custom is True and encoded is None:
+            zero = [
+                index
+                for index, vector in enumerate(normals.vectors)
+                if len(vector) == 3 and all(_is_number(c) and float(c) == 0.0 for c in vector)
+            ]
+            if zero:
+                result.add(
+                    "WARNING",
+                    "ZERO_CUSTOM_NORMAL",
+                    f"メッシュ {mesh.mesh_id} のカスタム法線に長さ 0 のベクトルがあります。"
+                    "Blender は長さ 0 を自動計算の法線として扱います。",
+                    mesh_id=mesh.mesh_id,
+                    count=len(zero),
+                )
+
+    color_names = [attribute.name for attribute in mesh.color_attributes]
+    _check_names(result, mesh, color_names, "DUPLICATE_COLOR_ATTRIBUTE_NAME", "カラー属性")
+    uv_names = {layer.name for layer in mesh.uv_layers}
+    for attribute in mesh.color_attributes:
+        if attribute.name in uv_names:
+            result.add(
+                "WARNING",
+                "ATTRIBUTE_NAME_CONFLICT",
+                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} は UV レイヤーと同名です。"
+                "Blender では名前が変更されます。",
+                mesh_id=mesh.mesh_id,
+                attribute=attribute.name,
+            )
+        if attribute.data_type not in SUPPORTED_COLOR_TYPES:
+            result.add(
+                "WARNING",
+                "UNSUPPORTED_COLOR_TYPE",
+                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} のデータ型 {attribute.data_type} は未対応です。",
+                mesh_id=mesh.mesh_id,
+                attribute=attribute.name,
+                data_type=attribute.data_type,
+            )
+        expected = vertex_count if attribute.domain == "POINT" else loop_count
+        if attribute.domain not in SUPPORTED_COLOR_DOMAINS:
+            result.add(
+                "WARNING",
+                "UNKNOWN_COLOR_DOMAIN",
+                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} の domain が未知です。",
+                mesh_id=mesh.mesh_id,
+                attribute=attribute.name,
+                domain=attribute.domain,
+            )
+        elif len(attribute.colors) != expected:
+            result.add(
+                "ERROR",
+                "COLOR_COUNT_MISMATCH",
+                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} の要素数が一致しません。",
+                mesh_id=mesh.mesh_id,
+                attribute=attribute.name,
+                expected=expected,
+                actual=len(attribute.colors),
+            )
+        for color_index, color in enumerate(attribute.colors):
+            _check_vector(
+                result,
+                color,
+                4,
+                dimension_code="INVALID_COLOR_DIMENSION",
+                finite_code="NON_FINITE_COLOR",
+                label=f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} の要素 {color_index}",
+                context={"mesh_id": mesh.mesh_id, "attribute": attribute.name, "color_index": color_index},
+            )
+    _check_selection(
+        result,
+        mesh,
+        [attribute.active for attribute in mesh.color_attributes],
+        "MULTIPLE_ACTIVE_COLOR_ATTRIBUTES",
+        "アクティブカラー属性",
+    )
+    _check_selection(
+        result,
+        mesh,
+        [attribute.active_render for attribute in mesh.color_attributes],
+        "MULTIPLE_RENDER_COLOR_ATTRIBUTES",
+        "レンダリング用カラー属性",
+    )
+
+
 def _validate_mesh_geometry(result: ValidationResult, mesh: MeshData) -> None:
     vertex_count = len(mesh.vertices)
     for vertex_index, vertex in enumerate(mesh.vertices):
@@ -178,56 +503,7 @@ def _validate_mesh_geometry(result: ValidationResult, mesh: MeshData) -> None:
             mesh_id=mesh.mesh_id,
         )
 
-    loop_count = _loop_count(mesh)
-    for layer in mesh.uv_layers:
-        if len(layer.coordinates) != loop_count:
-            result.add(
-                "ERROR",
-                "UV_LOOP_COUNT_MISMATCH",
-                f"メッシュ {mesh.mesh_id} の UV レイヤー {layer.name} の座標数と面コーナー数が一致しません。",
-                mesh_id=mesh.mesh_id,
-                uv_layer=layer.name,
-                expected=loop_count,
-                actual=len(layer.coordinates),
-            )
-
-    if mesh.normals is not None:
-        expected = {
-            "VERTEX": vertex_count,
-            "LOOP": loop_count,
-            "FACE": len(mesh.faces),
-        }.get(mesh.normals.domain)
-        if expected is None:
-            result.add(
-                "WARNING",
-                "UNKNOWN_NORMAL_DOMAIN",
-                f"メッシュ {mesh.mesh_id} の法線 domain が未知です: {mesh.normals.domain}",
-                mesh_id=mesh.mesh_id,
-            )
-        elif len(mesh.normals.vectors) != expected:
-            result.add(
-                "ERROR",
-                "NORMAL_COUNT_MISMATCH",
-                f"メッシュ {mesh.mesh_id} の法線数が domain {mesh.normals.domain} と一致しません。",
-                mesh_id=mesh.mesh_id,
-            )
-
-    for attribute in mesh.color_attributes:
-        expected = vertex_count if attribute.domain == "POINT" else loop_count
-        if attribute.domain not in {"POINT", "CORNER"}:
-            result.add(
-                "WARNING",
-                "UNKNOWN_COLOR_DOMAIN",
-                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} の domain が未知です。",
-                mesh_id=mesh.mesh_id,
-            )
-        elif len(attribute.colors) != expected:
-            result.add(
-                "ERROR",
-                "COLOR_COUNT_MISMATCH",
-                f"メッシュ {mesh.mesh_id} のカラー属性 {attribute.name} の要素数が一致しません。",
-                mesh_id=mesh.mesh_id,
-            )
+    _validate_surface(result, mesh)
 
     shape_ids = [shape.shape_key_id for shape in mesh.shape_keys]
     for duplicate in _collect_duplicate_ids(shape_ids):

@@ -104,8 +104,45 @@ def setup_scene(kind: str, collision_name: str) -> None:
     bpy.context.scene.collection.children.link(existing)
 
 
+def _surface_snapshot(mesh) -> dict:
+    custom = mesh.attributes.get("custom_normal")
+    return {
+        "uv_layers": [
+            {
+                "name": layer.name,
+                "active": bool(layer.active),
+                "active_render": bool(layer.active_render),
+                "coordinates": [_vec(item.uv) for item in layer.data],
+            }
+            for layer in mesh.uv_layers
+        ],
+        "loop_vertices": [int(loop.vertex_index) for loop in mesh.loops],
+        "seam_edges": [[int(index) for index in edge.vertices] for edge in mesh.edges if edge.use_seam],
+        "sharp_edges": [[int(index) for index in edge.vertices] for edge in mesh.edges if edge.use_edge_sharp],
+        "has_custom_normals": bool(mesh.has_custom_normals),
+        "encoded_custom_normals": (
+            [[int(value) for value in item.value] for item in custom.data] if custom is not None else None
+        ),
+        "vertex_normals": [_vec(item.vector) for item in mesh.vertex_normals],
+        "corner_normals": [_vec(item.vector) for item in mesh.corner_normals],
+        "color_attributes": [
+            {
+                "name": attribute.name,
+                "data_type": str(attribute.data_type),
+                "domain": str(attribute.domain),
+                "colors": [_vec(item.color) for item in attribute.data],
+                "colors_srgb": [_vec(item.color_srgb) for item in attribute.data],
+            }
+            for attribute in mesh.color_attributes
+        ],
+        "active_color_index": int(mesh.color_attributes.active_color_index),
+        "render_color_index": int(mesh.color_attributes.render_color_index),
+    }
+
+
 def _mesh_snapshot(mesh) -> dict:
     return {
+        "surface": _surface_snapshot(mesh),
         "name": mesh.name,
         "mesh_id": mesh.get("fbx_to_blender_mesh_id"),
         "vertices": [_vec(vertex.co) for vertex in mesh.vertices],

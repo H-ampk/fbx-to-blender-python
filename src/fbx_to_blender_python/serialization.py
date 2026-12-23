@@ -408,6 +408,25 @@ def uv_layer_from_dict(data: Any, path: str) -> UVLayerData:
     )
 
 
+def _as_optional_bool(value: Any, path: str) -> bool | None:
+    if value is None:
+        return None
+    return _as_bool(value, path)
+
+
+def _as_index_pair(value: Any, path: str) -> tuple[int, int]:
+    items = _require_list(value, path)
+    if len(items) != 2:
+        raise SerializationError(f"{path} は 2 要素である必要があります。", code="INVALID_STRUCTURE")
+    return (_as_int(items[0], f"{path}[0]"), _as_int(items[1], f"{path}[1]"))
+
+
+def _as_optional_pairs(value: Any, path: str) -> list[tuple[int, int]] | None:
+    if value is None:
+        return None
+    return [_as_index_pair(item, f"{path}[{index}]") for index, item in enumerate(_require_list(value, path))]
+
+
 def normal_from_dict(data: Any, path: str) -> NormalData:
     mapping = _require_mapping(data, path)
     return NormalData(
@@ -416,6 +435,11 @@ def normal_from_dict(data: Any, path: str) -> NormalData:
             _as_vec3(item, f"{path}.vectors[{index}]")
             for index, item in enumerate(_require_list(mapping.get("vectors", []), f"{path}.vectors"))
         ],
+        custom=_as_optional_bool(mapping.get("custom"), f"{path}.custom"),
+        encoded_custom_normals=_as_optional_pairs(
+            mapping.get("encoded_custom_normals"),
+            f"{path}.encoded_custom_normals",
+        ),
     )
 
 
@@ -427,8 +451,10 @@ def color_attribute_from_dict(data: Any, path: str) -> ColorAttributeData:
         data_type=_as_str(mapping.get("data_type", "FLOAT_COLOR"), f"{path}.data_type"),
         colors=[
             _as_vec4(item, f"{path}.colors[{index}]")
-            for index, item in enumerate(_require_list(mapping.get("colors", []), f"{path}.colors"))
+                for index, item in enumerate(_require_list(mapping.get("colors", []), f"{path}.colors"))
         ],
+        active=_as_bool(mapping.get("active", False), f"{path}.active"),
+        active_render=_as_bool(mapping.get("active_render", False), f"{path}.active_render"),
     )
 
 
@@ -483,6 +509,8 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
         "color_attributes",
         "shape_keys",
         "unsupported",
+        "sharp_edges",
+        "seam_edges",
     }
     faces: list[list[int]] = []
     for face_index, face in enumerate(_require_list(mapping.get("faces", []), f"{path}.faces")):
@@ -547,6 +575,8 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
             )
         ],
         unsupported=_merge_unsupported(unsupported, _unknown_fields(mapping, known)),
+        sharp_edges=_as_optional_pairs(mapping.get("sharp_edges"), f"{path}.sharp_edges"),
+        seam_edges=_as_optional_pairs(mapping.get("seam_edges"), f"{path}.seam_edges"),
     )
 
 

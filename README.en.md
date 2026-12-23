@@ -10,7 +10,7 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-Blender CLI, FBX round-trip of an original test model, the FBX importer, the intermediate representation, mesh extraction, mesh reconstruction code generation, and transform and hierarchy restoration have been verified on Blender 5.3.1. Restoring UVs, materials, and armatures is not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md), [docs/intermediate_representation.md](docs/intermediate_representation.md), [docs/mesh_extraction.md](docs/mesh_extraction.md), [docs/code_generation.md](docs/code_generation.md), and [docs/transform_reconstruction.md](docs/transform_reconstruction.md).
+Blender CLI, FBX round-trip of an original test model, the FBX importer, the intermediate representation, mesh extraction, mesh reconstruction code generation, transform and hierarchy restoration, and UV, normal, and color attribute restoration have been verified on Blender 5.3.1. Restoring materials and armatures is not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md), [docs/intermediate_representation.md](docs/intermediate_representation.md), [docs/mesh_extraction.md](docs/mesh_extraction.md), [docs/code_generation.md](docs/code_generation.md), [docs/transform_reconstruction.md](docs/transform_reconstruction.md), and [docs/surface_attributes.md](docs/surface_attributes.md).
 
 ## Supported environment
 

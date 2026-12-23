@@ -169,7 +169,7 @@ Blender 5.3.1 では、対応範囲内の全ケースで行列とワールド空
 
 ## Issue #8 への引き継ぎ
 
-- `restore_uvs(meshes, diagnostics)` が UV・法線・頂点カラーの拡張ポイントである。
+- `restore_uvs(meshes, diagnostics)` が UV・法線・頂点カラーの拡張ポイントである。Issue #8 では `restore_uv_layers`、`restore_normals`、`restore_color_attributes` を追加し、`restore_uvs` は互換用として残した。
 - 頂点座標はローカル座標のまま保持している。法線もローカル空間の値として復元し、オブジェクトの Transform を焼き込まない。
 - 負のスケールを持つオブジェクトでは、ワールド空間で面の向きが反転して見える。法線の復元時はローカル空間の向きを基準にする。
 - 共有メッシュは同じデータブロックを使う。UV や法線はメッシュ単位で復元する。
