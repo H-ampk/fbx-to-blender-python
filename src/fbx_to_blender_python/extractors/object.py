@@ -295,18 +295,6 @@ def _record_object_diagnostics(
                 object_id=object_id,
             )
         )
-    material_slots = getattr(obj, "material_slots", None)
-    slot_count = len(material_slots) if material_slots is not None else 0
-    if slot_count:
-        context.add_diagnostic(
-            diagnostic(
-                "WARNING",
-                "MATERIALS_NOT_EXTRACTED",
-                f"オブジェクト {obj.name} のマテリアルは未抽出です。",
-                object_id=object_id,
-                slot_count=slot_count,
-            )
-        )
 
 
 def extract_object(obj: Any, context: ExtractContext) -> ObjectData:

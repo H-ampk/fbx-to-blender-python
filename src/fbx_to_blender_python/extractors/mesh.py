@@ -27,6 +27,7 @@ class MeshExtractor:
         edges = [tuple(int(index) for index in edge.vertices) for edge in mesh.edges]
         faces = [list(int(index) for index in polygon.vertices) for polygon in mesh.polygons]
         smooth_flags = [bool(polygon.use_smooth) for polygon in mesh.polygons]
+        material_indices = [int(getattr(polygon, "material_index", 0)) for polygon in mesh.polygons]
 
         uv_extractor = UVExtractor()
         uv_layers = uv_extractor.extract(mesh, mesh_id)
@@ -46,7 +47,7 @@ class MeshExtractor:
             vertices=vertices,
             edges=[(edge[0], edge[1]) for edge in edges],
             faces=faces,
-            material_indices=[],
+            material_indices=material_indices,
             smooth_flags=smooth_flags,
             uv_layers=uv_layers,
             normals=normals,

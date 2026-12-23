@@ -306,7 +306,10 @@ def test_unsupported_objects_are_reported(blender_executable, tmp_path: Path) ->
     compare_reconstruction(scene, report)
     assert len(report["objects"]) == 1
     assert stdout.count("OBJECT_NOT_RESTORED") >= 3
-    assert "MESH_DATA_NOT_RESTORED" in stdout
+    # マテリアルは Issue #9 で復元する。未対応のモディファイアは引き続き診断する。
+    assert "MESH_DATA_NOT_RESTORED" not in stdout
+    assert "OBJECT_DATA_NOT_RESTORED" in stdout
+    assert "UnsupportedMat" in report["materials"]
 
 
 def test_existing_scene_is_preserved(blender_executable, tmp_path: Path) -> None:

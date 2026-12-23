@@ -264,6 +264,15 @@ def main() -> int:
     report = snapshot()
     if perf is not None:
         report["perf"] = perf
+    if os.environ.get("MATERIAL_SNAPSHOT"):
+        folder = str(Path(__file__).resolve().parent)
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+        from material_snapshot import material_snapshot
+
+        generated = [obj for obj in bpy.data.objects if obj.get("fbx_to_blender_object_id") is not None]
+        report["material_snapshot"] = material_snapshot(generated)
+        report["image_count"] = len(bpy.data.images)
     Path(parsed.report).write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     return 0
 

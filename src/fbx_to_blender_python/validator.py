@@ -775,6 +775,8 @@ def validate_scene(scene: SceneData) -> ValidationResult:
         mesh = meshes_by_id.get(obj.data_id) if obj.data_id is not None else None
         if mesh is not None and mesh.material_indices:
             slot_count = len(obj.material_slots)
+            if mesh.material_slots is not None:
+                slot_count = len(mesh.material_slots)
             for face_index, material_index in enumerate(mesh.material_indices):
                 out_of_range = (
                     material_index > 0 if slot_count == 0 else material_index >= slot_count
@@ -882,4 +884,7 @@ def validate_scene(scene: SceneData) -> ValidationResult:
                 target_id=animation.target_id,
             )
 
+    from fbx_to_blender_python.material_validator import validate_materials
+
+    validate_materials(result, scene)
     return result

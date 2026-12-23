@@ -5,6 +5,7 @@ from fbx_to_blender_python.generators.helpers import GenerationError
 from fbx_to_blender_python.generators.normal import NormalCodeGenerator
 from fbx_to_blender_python.generators.uv import UVCodeGenerator
 from fbx_to_blender_python.generators.hierarchy import HierarchyCodeGenerator
+from fbx_to_blender_python.generators.material import MaterialCodeGenerator
 from fbx_to_blender_python.generators.mesh import MeshCodeGenerator
 from fbx_to_blender_python.generators.object import ObjectCodeGenerator
 from fbx_to_blender_python.generators.script import PythonScriptGenerator
@@ -16,6 +17,7 @@ __all__ = [
     "NormalCodeGenerator",
     "UVCodeGenerator",
     "HierarchyCodeGenerator",
+    "MaterialCodeGenerator",
     "MeshCodeGenerator",
     "ObjectCodeGenerator",
     "PythonScriptGenerator",

@@ -28,6 +28,7 @@ from fbx_to_blender_python.generators.hierarchy import (
     parent_type_recorded,
     plan_objects,
 )
+from fbx_to_blender_python.generators.material import MATERIAL_IMPORTS, MaterialCodeGenerator, materials_restorable
 from fbx_to_blender_python.generators.mesh import MeshCodeGenerator, mesh_function_name
 from fbx_to_blender_python.generators.normal import NormalCodeGenerator
 from fbx_to_blender_python.generators.surface import SURFACE_RUNTIME
@@ -111,7 +112,7 @@ def _mesh_deferred(mesh: MeshData) -> list[str]:
     deferred: list[str] = []
     if _not_extracted(mesh.unsupported, "uv_layers"):
         deferred.append("UV")
-    if mesh.material_indices or _unsupported_present(mesh.unsupported, "materials"):
+    if mesh.material_slots is None and (mesh.material_indices or _unsupported_present(mesh.unsupported, "materials")):
         deferred.append("マテリアル")
     if _not_extracted(mesh.unsupported, "custom_normals"):
         deferred.append("カスタム法線")
@@ -202,6 +203,63 @@ def _surface_diagnostics(mesh: MeshData) -> tuple[list[ScriptDiagnostic], bool]:
     return diagnostics, partial
 
 
+_MATERIAL_EXTRACTION_CODES = {
+    "MATERIAL_NODE_UNSUPPORTED",
+    "MATERIAL_OBJECT_REFERENCE_OUTSIDE",
+    "MATERIAL_ANIMATION_NOT_EXTRACTED",
+    "MATERIAL_UV_MAP_NOT_FOUND",
+    "MATERIAL_COLOR_ATTRIBUTE_NOT_FOUND",
+    "TEXTURE_FILE_NOT_FOUND",
+    "TEXTURE_SOURCE_UNSUPPORTED",
+    "TEXTURE_EMBED_FAILED",
+    "TEXTURE_PIXELS_FROM_BUFFER",
+}
+
+
+def _material_diagnostics(scene: SceneData) -> tuple[list[ScriptDiagnostic], bool]:
+    """マテリアルと画像のうち、部分的にしか復元できないものを診断する。"""
+    diagnostics: list[ScriptDiagnostic] = []
+    partial = False
+    seen: set[tuple[str, str]] = set()
+    for item in scene.diagnostics:
+        if item.code not in _MATERIAL_EXTRACTION_CODES:
+            continue
+        target = item.context.get("material_id") or item.context.get("texture_id")
+        key = (item.code, item.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        if item.code != "TEXTURE_PIXELS_FROM_BUFFER":
+            partial = True
+        diagnostics.append(ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None))
+    for material in scene.materials:
+        if material.nodes is None:
+            continue
+        for node in material.nodes:
+            if not node.supported and not any(
+                entry.code == "MATERIAL_NODE_UNSUPPORTED" and entry.target_id == material.material_id
+                for entry in diagnostics
+            ):
+                partial = True
+                diagnostics.append(
+                    ScriptDiagnostic(
+                        "WARNING",
+                        "MATERIAL_NODE_UNSUPPORTED",
+                        f"マテリアル {material.name!r} のノード {node.name!r} ({node.node_type}) は未対応です。",
+                        material.material_id,
+                    )
+                )
+    if partial:
+        diagnostics.append(
+            ScriptDiagnostic(
+                "WARNING",
+                "MATERIAL_PARTIAL_RECONSTRUCTION",
+                "未対応ノード、欠損画像、または未対応の画像ソースがあるため、マテリアルは完全には復元されません。",
+            )
+        )
+    return diagnostics, partial
+
+
 def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
     """未復元の情報を診断として列挙する。IR は読み取るだけ。"""
     diagnostics: list[ScriptDiagnostic] = []
@@ -286,6 +344,9 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
             surface.append(
                 ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None)
             )
+    material_items, material_partial = _material_diagnostics(scene)
+    surface.extend(material_items)
+    partial = partial or material_partial
     if partial:
         diagnostics.insert(
             0,
@@ -311,7 +372,7 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
             )
     for obj in generated_objects:
         deferred = []
-        if obj.material_slots or _unsupported_present(obj.unsupported, "materials"):
+        if obj.material_slot_bindings is None and (obj.material_slots or _unsupported_present(obj.unsupported, "materials")):
             deferred.append("マテリアルスロット")
         if obj.vertex_groups or _unsupported_present(obj.unsupported, "weights"):
             deferred.append("頂点グループ")
@@ -332,7 +393,12 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
                     obj.object_id,
                 )
             )
-    if scene.materials or scene.textures:
+    legacy_materials = [material for material in scene.materials if material.nodes is None]
+    legacy_textures = [
+        texture for texture in scene.textures
+        if texture.status is None and texture.payload_id is None and texture.embedded_data is None
+    ]
+    if legacy_materials or legacy_textures:
         diagnostics.append(
             ScriptDiagnostic("WARNING", "MATERIALS_NOT_RESTORED", "マテリアルとテクスチャは未復元です。")
         )
@@ -419,7 +485,7 @@ def _create_object(objects, meshes, collection, diagnostics, *, object_id, name,
 
 _EXTENSIONS = '''
 def restore_materials(meshes, objects, diagnostics):
-    """マテリアル復元の拡張ポイント。現在は何もしない。"""
+    """抽出済みマテリアルがない場合は何もしない。"""
     return None
 
 
@@ -444,6 +510,17 @@ def report_diagnostics(diagnostics):
         suffix = f" [{target}]" if target else ""
         print(f"{item['severity'].lower()}: {item['code']}{suffix}: {item['message']}")
 '''
+
+
+_EXTENSIONS_WITHOUT_MATERIALS = _EXTENSIONS.replace(
+    '''def restore_materials(meshes, objects, diagnostics):
+    """抽出済みマテリアルがない場合は何もしない。"""
+    return None
+
+
+''',
+    "",
+)
 
 
 class PythonScriptGenerator:
@@ -471,6 +548,7 @@ class PythonScriptGenerator:
         self.uv_generator = uv_generator or UVCodeGenerator()
         self.normal_generator = normal_generator or NormalCodeGenerator()
         self.color_generator = color_generator or ColorAttributeCodeGenerator()
+        self.material_generator = MaterialCodeGenerator()
 
     def generate(self, scene: SceneData) -> str:
         """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
@@ -530,7 +608,10 @@ class PythonScriptGenerator:
                 )
 
         parts: list[str] = [self._header(diagnostics)]
+        restore_material_data = materials_restorable(scene)
         parts.append("import bpy\nfrom mathutils import Matrix\n")
+        if restore_material_data:
+            parts[-1] += MATERIAL_IMPORTS
         parts.append(f"COLLECTION_NAME = {py_str(self.collection_name)}\n")
 
         diag_lines = ["STATIC_DIAGNOSTICS = ["]
@@ -601,7 +682,11 @@ class PythonScriptGenerator:
         parts.append(self.hierarchy_generator.generate(scene, plans))
         parts.append(self.transform_generator.generate(scene, plans))
         parts.append(self.transform_generator.generate_verification(scene, plans))
-        parts.append(_EXTENSIONS.lstrip("\n"))
+        if restore_material_data:
+            parts.append(self.material_generator.generate(scene))
+            parts.append(_EXTENSIONS_WITHOUT_MATERIALS.lstrip("\n"))
+        else:
+            parts.append(_EXTENSIONS.lstrip("\n"))
         parts.append(
             "def main():\n"
             f"{INDENT}diagnostics = [dict(item) for item in STATIC_DIAGNOSTICS]\n"
@@ -621,8 +706,9 @@ class PythonScriptGenerator:
             f"{INDENT}# 親子関係 -> matrix_parent_inverse -> ローカル Transform の順に復元する。\n"
             f"{INDENT}restore_hierarchy(objects, diagnostics)\n"
             f"{INDENT}restore_transforms(objects, diagnostics)\n"
-            f"{INDENT}# 後続 Issue の拡張ポイント。\n"
+            f"{INDENT}# 画像 -> マテリアル -> スロットの順に復元する。\n"
             f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
+            f"{INDENT}# 後続 Issue の拡張ポイント。\n"
             f"{INDENT}apply_weights(objects, diagnostics)\n"
             f"{INDENT}create_shape_keys(meshes, diagnostics)\n"
             "\n"
@@ -655,7 +741,8 @@ class PythonScriptGenerator:
             "",
             "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、UV レイヤー、UV シーム、",
             "シャープエッジ、カスタム法線、カラー属性、MESH / EMPTY オブジェクト、",
-            "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係。",
+            "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係、",
+            "マテリアル、対応するシェーダーノード、マテリアルスロット、埋め込みテクスチャ画像。",
         ]
         if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):
             lines.extend(
