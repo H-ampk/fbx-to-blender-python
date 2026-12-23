@@ -10,19 +10,28 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-This repository currently contains the initial project layout only. Conversion is not implemented. Unverified features are not reported as working.
+Blender CLI, basic `bpy` operations, and FBX round-trip of an original test model have been verified on Blender 5.3.1. Conversion from FBX to reconstruction Python is not implemented. Unverified features are not reported as working.
 
 ## Supported environment
 
 | Item | Details |
 |---|---|
-| Initial validation target | Blender 4.5 LTS |
-| Blender found locally | 5.3.1 (Steam, `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`) |
+| Verified Blender | 5.3.1 (Windows / Steam) |
 | Python bundled with Blender | 3.13.13 |
+| Initial validation target | Blender 4.5 LTS (not installed, not verified) |
 | Development Python | 3.11 or later. Local installs confirmed: 3.12.10, 3.13.7, and Anaconda 3.14.6 |
-| OS | Includes Windows. The CLI assumes `blender --background` |
+| OS | CLI verified on Windows |
 
-Blender 4.5 LTS is not installed on this machine. Conversion has not been verified on any Blender version yet.
+See [docs/environment.md](docs/environment.md) for details.
+
+## Specifying the Blender executable
+
+The path is not hardcoded. Resolution order is a CLI argument, the `BLENDER_EXECUTABLE` environment variable, then `blender` on `PATH`.
+
+```powershell
+$env:BLENDER_EXECUTABLE = "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"
+& $env:BLENDER_EXECUTABLE --background --factory-startup --python-expr "import bpy; print(bpy.app.version_string)"
+```
 
 ## Intended usage
 
@@ -64,7 +73,14 @@ python -m pip install -e ".[dev]"
 python -m pytest tests/unit
 ```
 
-Unit tests that do not depend on Blender are separated from integration tests that run inside Blender. Test models are generated dynamically with Blender Python whenever possible. Commercial avatars and third-party FBX files are not stored in this repository.
+When Blender is available:
+
+```powershell
+$env:BLENDER_EXECUTABLE = "C:\path\to\blender.exe"
+python -m pytest tests/integration
+```
+
+Unit tests that do not depend on Blender are separated from integration tests that run inside Blender. If Blender cannot be found, integration tests skip with a reason. Test models are generated dynamically with Blender Python. Commercial avatars and third-party FBX files are not stored in this repository.
 
 ## License and input models
 
