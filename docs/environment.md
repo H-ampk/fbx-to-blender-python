@@ -94,8 +94,8 @@ Blender 5.3.1 で次を確認しました。
 
 ## 制約と未検証環境
 
-- FBX インポーターは Blender 5.3.1 で検証済みです。
-- 頂点抽出と再構築コード生成は未実装です。
+- FBX インポーターとメッシュ抽出は Blender 5.3.1 で検証済みです。
+- 再構築コード生成は未実装です。
 - Blender 4.5 LTS は未検証です。
 - Linux、macOS、Steam 以外の Windows インストールは未検証です。
 - `blender` が PATH に無い環境では、CLI 引数か `BLENDER_EXECUTABLE` が必要です。

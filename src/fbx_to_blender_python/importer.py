@@ -1,7 +1,7 @@
 """Blender 標準の FBX インポーターを呼び出すモジュール。
 
 ファイル検証は通常の Python でも実行できる。実際の読み込みは Blender 内の
-`bpy.ops.import_scene.fbx()` を使う。頂点座標などの詳細抽出は行わない。
+`bpy.ops.import_scene.fbx()` を使う。頂点座標などの詳細抽出は extractors が行う。
 """
 
 from __future__ import annotations

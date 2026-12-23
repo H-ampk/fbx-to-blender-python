@@ -10,7 +10,7 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-Blender CLI, FBX round-trip of an original test model, and the FBX importer have been verified on Blender 5.3.1. The intermediate representation can be used from ordinary Python. Vertex extraction and reconstruction code generation are not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md) and [docs/intermediate_representation.md](docs/intermediate_representation.md).
+Blender CLI, FBX round-trip of an original test model, the FBX importer, the intermediate representation, and mesh extraction have been verified on Blender 5.3.1. Reconstruction code generation is not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md), [docs/intermediate_representation.md](docs/intermediate_representation.md), and [docs/mesh_extraction.md](docs/mesh_extraction.md).
 
 ## Supported environment
 
@@ -51,7 +51,11 @@ blender --background --python model.py
 
 On Windows, pass the full path to `blender.exe`.
 
-The current `main.py` validates the input FBX and, inside Blender, prints the import summary. Reconstruction code generation is not implemented.
+The current `main.py` validates the input FBX and, inside Blender, imports the scene and extracts mesh data. Intermediate data can be written as JSON with `--output-ir`. Reconstruction code generation is not implemented.
+
+```powershell
+& $env:BLENDER_EXECUTABLE --background --factory-startup --python main.py -- --input model.fbx --output-ir model.json
+```
 
 ## Pipeline
 
