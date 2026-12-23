@@ -544,7 +544,12 @@ def _validate_mesh_geometry(result: ValidationResult, mesh: MeshData) -> None:
             )
 
 
-def _validate_armature(result: ValidationResult, armature: ArmatureData) -> None:
+def _validate_armature(
+    result: ValidationResult,
+    armature: ArmatureData,
+    bone_owner: dict[str, str] | None = None,
+) -> None:
+    bone_owner = bone_owner or {}
     bone_ids = [bone.bone_id for bone in armature.bones]
     for duplicate in _collect_duplicate_ids(bone_ids):
         result.add(
@@ -559,6 +564,10 @@ def _validate_armature(result: ValidationResult, armature: ArmatureData) -> None
     for bone in armature.bones:
         parents[bone.bone_id] = bone.parent_id
         if bone.parent_id is not None and bone.parent_id not in bone_id_set:
+            owner = bone_owner.get(bone.parent_id)
+            if owner is not None and owner != armature.armature_id:
+                # 別アーマチュアのボーンへの参照は armature_validator が報告する。
+                continue
             result.add(
                 "ERROR",
                 "MISSING_PARENT_BONE",
@@ -838,9 +847,13 @@ def validate_scene(scene: SceneData) -> ValidationResult:
                     texture_id=reference.texture_id,
                 )
 
+    bone_owner: dict[str, str] = {}
+    for armature in scene.armatures:
+        for bone in armature.bones:
+            bone_owner.setdefault(bone.bone_id, armature.armature_id)
     bone_names_by_armature: dict[str, set[str]] = {}
     for armature in scene.armatures:
-        _validate_armature(result, armature)
+        _validate_armature(result, armature, bone_owner)
         bone_names_by_armature[armature.armature_id] = {bone.name for bone in armature.bones}
 
     armature_by_object = {
@@ -887,4 +900,8 @@ def validate_scene(scene: SceneData) -> ValidationResult:
     from fbx_to_blender_python.material_validator import validate_materials
 
     validate_materials(result, scene)
+
+    from fbx_to_blender_python.armature_validator import validate_armatures
+
+    validate_armatures(result, scene)
     return result

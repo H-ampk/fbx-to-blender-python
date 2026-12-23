@@ -140,8 +140,8 @@ def compare_reconstruction(scene, report: dict) -> dict:
     assert len(rebuilt_meshes) == len(scene.meshes)
     rebuilt_mesh_ids = {item["object_id"] for item in report["objects"] if item["type"] == "MESH"}
     assert rebuilt_mesh_ids == {obj.object_id for obj in mesh_objects}
-    # MESH 以外に生成されるのは EMPTY だけ。
-    assert all(item["type"] in {"MESH", "EMPTY"} for item in report["objects"])
+    # MESH 以外に生成されるのは EMPTY と ARMATURE。
+    assert all(item["type"] in {"MESH", "EMPTY", "ARMATURE"} for item in report["objects"])
 
     summary = {
         "mesh_count": len(rebuilt_meshes),
@@ -304,8 +304,8 @@ def test_unsupported_objects_are_reported(blender_executable, tmp_path: Path) ->
     shutil.rmtree(source_dir)
     report, stdout = _reconstruct_from_ir(blender_executable, tmp_path, scene)
     compare_reconstruction(scene, report)
-    assert len(report["objects"]) == 1
-    assert stdout.count("OBJECT_NOT_RESTORED") >= 3
+    assert sorted(item["type"] for item in report["objects"]) == ["ARMATURE", "MESH"]
+    assert stdout.count("OBJECT_NOT_RESTORED") >= 2
     # マテリアルは Issue #9 で復元する。未対応のモディファイアは引き続き診断する。
     assert "MESH_DATA_NOT_RESTORED" not in stdout
     assert "OBJECT_DATA_NOT_RESTORED" in stdout

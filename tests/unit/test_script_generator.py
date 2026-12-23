@@ -125,6 +125,8 @@ def test_ir_is_not_modified() -> None:
 
 def test_substituted_parent_is_reported(capsys) -> None:
     scene = weighted_mesh_scene()
+    for armature in scene.armatures:
+        armature.extracted = False
     codes = [item.code for item in collect_diagnostics(scene)]
     assert codes[0] == "PARTIAL_SCENE_RECONSTRUCTION"
     assert "PARENT_SUBSTITUTED" in codes

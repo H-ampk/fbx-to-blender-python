@@ -105,7 +105,8 @@ child.parent = parent
 |---|---|
 | MESH | そのまま生成する |
 | EMPTY | `bpy.data.objects.new(name, None)` で生成する |
-| ARMATURE、CAMERA、LIGHT、OTHER | MESH または EMPTY と同じ階層にある場合だけ EMPTY で代替する。それ以外は生成しない |
+| ARMATURE（抽出済み） | アーマチュアとして生成する。詳細は `docs/armature_reconstruction.md` |
+| 未抽出の ARMATURE、CAMERA、LIGHT、OTHER | MESH、EMPTY、ARMATURE と同じ階層にある場合だけ EMPTY で代替する。それ以外は生成しない |
 
 EMPTY はオブジェクト名、`object_id`、Transform、親子関係を保持する。IR に `empty_display` がある場合は表示形式と表示サイズも復元する。
 

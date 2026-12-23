@@ -139,7 +139,7 @@ if __name__ == "__main__":
 
 Issue #7 以降は EMPTY も生成し、Transform と親子関係を復元する。詳細は [transform_reconstruction.md](transform_reconstruction.md) を参照する。
 
-ARMATURE、CAMERA、LIGHT、OTHER は、MESH または EMPTY と同じ階層にある場合だけ EMPTY で代替し、`OBJECT_SUBSTITUTED` を出力する。それ以外は生成せず、`OBJECT_NOT_RESTORED` を出力する。未対応の Transform や親子関係がある場合は `PARTIAL_SCENE_RECONSTRUCTION` などを出力する。IR の Transform 情報は変更しない。
+抽出済みの ARMATURE はアーマチュアとして生成する。未抽出の ARMATURE、CAMERA、LIGHT、OTHER は、MESH、EMPTY、ARMATURE と同じ階層にある場合だけ EMPTY で代替し、`OBJECT_SUBSTITUTED` を出力する。それ以外は生成せず、`OBJECT_NOT_RESTORED` を出力する。未対応の Transform や親子関係がある場合は `PARTIAL_SCENE_RECONSTRUCTION` などを出力する。IR の Transform 情報は変更しない。
 
 シェイプキー、頂点グループ、モディファイア、アーマチュア、アニメーションが IR に存在する場合も、未復元として診断を出す。UV、法線、カラー属性は Issue #8 で復元する。マテリアルとテクスチャは Issue #9 で復元する。旧 IR で未抽出のまま残っている場合や、一部を復元できない場合だけ診断を出す。
 

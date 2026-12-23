@@ -7,6 +7,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from fbx_to_blender_python.armature_validator import armature_restorable
+from fbx_to_blender_python.generators.armature import ArmatureCodeGenerator, scene_has_armatures
 from fbx_to_blender_python.generators.color_attribute import (
     ColorAttributeCodeGenerator,
     color_attribute_supported,
@@ -18,8 +20,10 @@ from fbx_to_blender_python.generators.helpers import (
     validate_python_source,
 )
 from fbx_to_blender_python.generators.hierarchy import (
+    ARMATURE,
     HIERARCHY_RUNTIME,
     SKIPPED,
+    bone_parent_target,
     SUBSTITUTE,
     SUPPORTED_PARENT_TYPES,
     HierarchyCodeGenerator,
@@ -260,6 +264,60 @@ def _material_diagnostics(scene: SceneData) -> tuple[list[ScriptDiagnostic], boo
     return diagnostics, partial
 
 
+_ARMATURE_EXTRACTION_CODES = {
+    "BONE_CONSTRAINT_UNSUPPORTED",
+    "BONE_DRIVER_UNSUPPORTED",
+    "BONE_CUSTOM_SHAPE_UNSUPPORTED",
+    "BONE_CUSTOM_PROPERTY_UNSUPPORTED",
+    "POSE_BONE_PARTIAL_RECONSTRUCTION",
+    "ARMATURE_MODIFIER_NOT_RESTORED",
+    "BONE_PARENTING_NOT_RESTORED",
+    "ARMATURE_IN_EDIT_MODE",
+}
+
+
+def _armature_diagnostics(scene: SceneData, plans: dict[str, ObjectPlan]) -> list[ScriptDiagnostic]:
+    diagnostics: list[ScriptDiagnostic] = []
+    seen: set[tuple[str, str]] = set()
+    for item in scene.diagnostics:
+        if item.code not in _ARMATURE_EXTRACTION_CODES:
+            continue
+        key = (item.code, item.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        target = item.context.get("object_id") or item.context.get("armature_id")
+        diagnostics.append(ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None))
+    for obj in scene.objects:
+        if not plans[obj.object_id].generated:
+            continue
+        modifiers = [modifier for modifier in obj.modifiers if modifier.armature is not None]
+        if modifiers:
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "SKINNING_WEIGHTS_NOT_RESTORED",
+                    f"オブジェクト {obj.name!r} の Armature Modifier は復元しますが、ウェイトは未復元です。"
+                    "意図しない変形を避けるため、Modifier の評価を無効にします。",
+                    obj.object_id,
+                )
+            )
+        for modifier in modifiers:
+            detail = modifier.armature
+            if detail is not None and detail.armature_object_id is not None:
+                target_plan = plans.get(detail.armature_object_id)
+                if target_plan is None or target_plan.action != ARMATURE:
+                    diagnostics.append(
+                        ScriptDiagnostic(
+                            "WARNING",
+                            "ARMATURE_MODIFIER_NOT_RESTORED",
+                            f"Armature Modifier {modifier.name!r} の対象アーマチュアは生成されません。",
+                            obj.object_id,
+                        )
+                    )
+    return diagnostics
+
+
 def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
     """未復元の情報を診断として列挙する。IR は読み取るだけ。"""
     diagnostics: list[ScriptDiagnostic] = []
@@ -304,7 +362,7 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
                     obj.object_id,
                 )
             )
-        if not parent_type_recorded(obj):
+        if not parent_type_recorded(obj) and obj.bone_parent is None:
             diagnostics.append(
                 ScriptDiagnostic(
                     "INFO",
@@ -317,6 +375,22 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
             )
             continue
         parent_type, parent_bone = parent_type_info(obj)
+        if obj.bone_parent is not None:
+            parent_type = obj.bone_parent.parent_type
+            parent_bone = obj.bone_parent.parent_bone_name
+        if parent_type in {"BONE", "BONE_RELATIVE"} and parent_plan.action == ARMATURE:
+            if bone_parent_target(scene, obj) is None:
+                partial = True
+                diagnostics.append(
+                    ScriptDiagnostic(
+                        "WARNING",
+                        "BONE_PARENTING_NOT_RESTORED",
+                        f"オブジェクト {obj.name!r} の親ボーン {parent_bone!r} が見つからないため、"
+                        "通常のオブジェクト親子関係として復元します。",
+                        obj.object_id,
+                    )
+                )
+            continue
         if parent_type not in SUPPORTED_PARENT_TYPES:
             partial = True
             bone = f"（ボーン {parent_bone!r}）" if parent_bone else ""
@@ -347,6 +421,9 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
     material_items, material_partial = _material_diagnostics(scene)
     surface.extend(material_items)
     partial = partial or material_partial
+    armature_items = _armature_diagnostics(scene, plans)
+    if any(item.severity in {"WARNING", "ERROR"} for item in armature_items):
+        partial = True
     if partial:
         diagnostics.insert(
             0,
@@ -376,7 +453,7 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
             deferred.append("マテリアルスロット")
         if obj.vertex_groups or _unsupported_present(obj.unsupported, "weights"):
             deferred.append("頂点グループ")
-        if obj.modifiers:
+        if any(modifier.armature is None for modifier in obj.modifiers):
             deferred.append("モディファイア")
         if _unsupported_present(obj.unsupported, "animation"):
             deferred.append("アニメーション")
@@ -402,9 +479,10 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
         diagnostics.append(
             ScriptDiagnostic("WARNING", "MATERIALS_NOT_RESTORED", "マテリアルとテクスチャは未復元です。")
         )
-    if scene.armatures:
+    diagnostics.extend(armature_items)
+    if any(not armature_restorable(armature) for armature in scene.armatures):
         diagnostics.append(
-            ScriptDiagnostic("WARNING", "ARMATURES_NOT_RESTORED", "アーマチュアは未復元です。")
+            ScriptDiagnostic("WARNING", "ARMATURES_NOT_RESTORED", "未抽出のアーマチュアは復元しません。")
         )
     if scene.animations:
         diagnostics.append(
@@ -549,6 +627,7 @@ class PythonScriptGenerator:
         self.normal_generator = normal_generator or NormalCodeGenerator()
         self.color_generator = color_generator or ColorAttributeCodeGenerator()
         self.material_generator = MaterialCodeGenerator()
+        self.armature_generator = ArmatureCodeGenerator()
 
     def generate(self, scene: SceneData) -> str:
         """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
@@ -661,7 +740,9 @@ class PythonScriptGenerator:
         object_blocks = []
         for obj in scene.objects:
             plan = plans[obj.object_id]
-            if plan.action == SUBSTITUTE:
+            if plan.action == ARMATURE:
+                object_blocks.append(self.object_generator.generate(obj, armature=True))
+            elif plan.action == SUBSTITUTE:
                 object_blocks.append(self.object_generator.generate(obj, substitute=True, reason=plan.reason))
             else:
                 object_blocks.append(self.object_generator.generate(obj))
@@ -682,11 +763,31 @@ class PythonScriptGenerator:
         parts.append(self.hierarchy_generator.generate(scene, plans))
         parts.append(self.transform_generator.generate(scene, plans))
         parts.append(self.transform_generator.generate_verification(scene, plans))
+        restore_armature_data = scene_has_armatures(scene)
         if restore_material_data:
             parts.append(self.material_generator.generate(scene))
-            parts.append(_EXTENSIONS_WITHOUT_MATERIALS.lstrip("\n"))
+            extensions = _EXTENSIONS_WITHOUT_MATERIALS
         else:
-            parts.append(_EXTENSIONS.lstrip("\n"))
+            extensions = _EXTENSIONS
+        if restore_armature_data:
+            extensions = extensions.replace(
+                '''def create_armatures(objects, collection, diagnostics):
+    """アーマチュア生成の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+''',
+                "",
+            )
+            parts.append(self.armature_generator.generate(scene, plans))
+        parts.append(extensions.lstrip("\n"))
+        armature_calls = ""
+        if restore_armature_data:
+            armature_calls = (
+                f"{INDENT}# Pose Bone はボーン親子付けされたオブジェクトの評価より前に復元する。\n"
+                f"{INDENT}restore_pose_bones(objects, diagnostics)\n"
+                f"{INDENT}restore_armature_modifiers(objects, diagnostics)\n"
+            )
         parts.append(
             "def main():\n"
             f"{INDENT}diagnostics = [dict(item) for item in STATIC_DIAGNOSTICS]\n"
@@ -706,6 +807,7 @@ class PythonScriptGenerator:
             f"{INDENT}# 親子関係 -> matrix_parent_inverse -> ローカル Transform の順に復元する。\n"
             f"{INDENT}restore_hierarchy(objects, diagnostics)\n"
             f"{INDENT}restore_transforms(objects, diagnostics)\n"
+            f"{armature_calls}"
             f"{INDENT}# 画像 -> マテリアル -> スロットの順に復元する。\n"
             f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
             f"{INDENT}# 後続 Issue の拡張ポイント。\n"
@@ -742,7 +844,8 @@ class PythonScriptGenerator:
             "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、UV レイヤー、UV シーム、",
             "シャープエッジ、カスタム法線、カラー属性、MESH / EMPTY オブジェクト、",
             "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係、",
-            "マテリアル、対応するシェーダーノード、マテリアルスロット、埋め込みテクスチャ画像。",
+            "マテリアル、対応するシェーダーノード、マテリアルスロット、埋め込みテクスチャ画像、",
+            "アーマチュア、ボーンのレスト状態、ボーンコレクション、Pose Bone、ボーン親子付け、Armature Modifier。",
         ]
         if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):
             lines.extend(

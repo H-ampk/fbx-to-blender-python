@@ -7,16 +7,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fbx_to_blender_python.generators.helpers import INDENT, GenerationError, comment_token, py_str
+from fbx_to_blender_python.generators.helpers import INDENT, GenerationError, comment_token, py_float, py_str
 from fbx_to_blender_python.schema import ObjectData, SceneData
 
 MESH = "MESH"
 EMPTY = "EMPTY"
+ARMATURE = "ARMATURE"
 SUBSTITUTE = "SUBSTITUTE"
 SKIPPED = "SKIPPED"
 
 NATIVE_OBJECT_TYPES = frozenset({"MESH", "EMPTY"})
 SUPPORTED_PARENT_TYPES = frozenset({"OBJECT"})
+BONE_PARENT_TYPES = frozenset({"BONE", "BONE_RELATIVE"})
+
+
+def restorable_armature_ids(scene: SceneData) -> set[str]:
+    from fbx_to_blender_python.armature_validator import armature_restorable
+
+    return {armature.armature_id for armature in scene.armatures if armature_restorable(armature)}
 
 
 @dataclass(frozen=True)
@@ -79,9 +87,9 @@ def validate_hierarchy(scene: SceneData) -> None:
 def plan_objects(scene: SceneData) -> dict[str, ObjectPlan]:
     """各オブジェクトの生成方法を決める。
 
-    MESH と EMPTY はそのまま生成する。
-    ARMATURE、CAMERA、LIGHT、OTHER は、MESH または EMPTY と同じ親子関係の
-    連結成分に含まれる場合だけ EMPTY で代替する。それ以外は生成しない。
+    MESH、EMPTY、抽出済み ARMATURE はそのまま生成する。
+    未抽出の ARMATURE、CAMERA、LIGHT、OTHER は、MESH、EMPTY、ARMATURE と同じ
+    親子関係の連結成分に含まれる場合だけ EMPTY で代替する。それ以外は生成しない。
     """
     validate_hierarchy(scene)
     by_id = {obj.object_id: obj for obj in scene.objects}
@@ -96,15 +104,20 @@ def plan_objects(scene: SceneData) -> dict[str, ObjectPlan]:
             current = by_id[current].parent_id  # type: ignore[assignment]
         return current
 
-    native_roots = {
-        root_of(obj.object_id) for obj in scene.objects if obj.object_type in NATIVE_OBJECT_TYPES
-    }
+    restorable = restorable_armature_ids(scene)
+
+    def is_native(obj: ObjectData) -> bool:
+        if obj.object_type in NATIVE_OBJECT_TYPES:
+            return True
+        return obj.object_type == "ARMATURE" and obj.data_id in restorable
+
+    native_roots = {root_of(obj.object_id) for obj in scene.objects if is_native(obj)}
 
     def has_native_descendant(object_id: str) -> bool:
         stack = list(children[object_id])
         while stack:
             node = stack.pop()
-            if by_id[node].object_type in NATIVE_OBJECT_TYPES:
+            if is_native(by_id[node]):
                 return True
             stack.extend(children[node])
         return False
@@ -116,6 +129,8 @@ def plan_objects(scene: SceneData) -> dict[str, ObjectPlan]:
             plans[obj.object_id] = ObjectPlan(obj.object_id, MESH, kind)
         elif obj.object_type == "EMPTY":
             plans[obj.object_id] = ObjectPlan(obj.object_id, EMPTY, kind)
+        elif obj.object_type == "ARMATURE" and obj.data_id in restorable:
+            plans[obj.object_id] = ObjectPlan(obj.object_id, ARMATURE, kind)
         elif root_of(obj.object_id) in native_roots:
             if has_native_descendant(obj.object_id):
                 reason = (
@@ -152,6 +167,39 @@ def parent_type_info(obj: ObjectData) -> tuple[str, str]:
     parent_type = str(payload.get("parent_type") or "OBJECT")
     parent_bone = str(payload.get("parent_bone") or "")
     return parent_type, parent_bone
+
+
+def bone_parent_target(scene: SceneData, obj: ObjectData) -> tuple[str, float] | None:
+    """ボーン親子付けを復元できる場合、(parent_bone_id, head_tail_factor) を返す。
+
+    bone_parent が無い旧 IR では、記録されたボーン名から同じアーマチュア内の
+    bone_id を引く。
+    """
+    if obj.parent_id is None:
+        return None
+    reference = obj.bone_parent
+    parent_type, parent_bone = parent_type_info(obj)
+    if reference is not None:
+        parent_type = reference.parent_type
+        parent_bone = reference.parent_bone_name
+    if parent_type not in BONE_PARENT_TYPES:
+        return None
+    parent = next((item for item in scene.objects if item.object_id == obj.parent_id), None)
+    if parent is None or parent.object_type != "ARMATURE":
+        return None
+    armature = next((item for item in scene.armatures if item.armature_id == parent.data_id), None)
+    if armature is None or armature.armature_id not in restorable_armature_ids(scene):
+        return None
+    bone_id = reference.parent_bone_id if reference is not None else None
+    if bone_id is None:
+        bone_id = next((bone.bone_id for bone in armature.bones if bone.name == parent_bone), None)
+    if bone_id is None or not any(bone.bone_id == bone_id for bone in armature.bones):
+        return None
+    if reference is not None:
+        factor = float(reference.head_tail_factor)
+    else:
+        factor = 0.0 if parent_type == "BONE_RELATIVE" else 1.0
+    return bone_id, factor
 
 
 HIERARCHY_RUNTIME = '''
@@ -218,6 +266,24 @@ class HierarchyCodeGenerator:
                         f"{pad}{INDENT}{py_str(message)},",
                         f"{pad}{INDENT}object_id={py_str(obj.object_id)},",
                         f"{pad}{INDENT}parent_id={py_str(obj.parent_id)},",
+                        f"{pad})",
+                    ]
+                )
+                count += 1
+                continue
+            bone_target = bone_parent_target(scene, obj) if parent_plan.action == ARMATURE else None
+            if bone_target is not None:
+                bone_id, factor = bone_target
+                lines.extend(
+                    [
+                        f"{pad}# {comment_token(obj.object_id)} -> {comment_token(obj.parent_id)} / {comment_token(bone_id)}",
+                        f"{pad}_set_bone_parent(",
+                        f"{pad}{INDENT}objects,",
+                        f"{pad}{INDENT}diagnostics,",
+                        f"{pad}{INDENT}child_id={py_str(obj.object_id)},",
+                        f"{pad}{INDENT}parent_id={py_str(obj.parent_id)},",
+                        f"{pad}{INDENT}bone_id={py_str(bone_id)},",
+                        f"{pad}{INDENT}head_tail_factor={py_float(factor)},",
                         f"{pad})",
                     ]
                 )

@@ -303,6 +303,16 @@ class FakeObject(_Named):
         super().__init__(name)
         self.data = data
         self.type = "MESH" if isinstance(data, FakeMesh) else "EMPTY"
+        if isinstance(data, FakeArmature):
+            self.type = "ARMATURE"
+        self.mode = "OBJECT"
+        self.selected = False
+        self.parent_bone = ""
+        self.parent_bone_head_tail_factor = 1.0
+        self.show_in_front = False
+        self.modifiers = FakeModifiers()
+        self.vertex_groups = FakeVertexGroups()
+        self.pose = FakePose(self) if self.type == "ARMATURE" else None
         self.location = (0.0, 0.0, 0.0)
         self.rotation_mode = "XYZ"
         self.rotation_euler = (0.0, 0.0, 0.0)
@@ -314,6 +324,15 @@ class FakeObject(_Named):
         self._matrix_parent_inverse = FakeMatrix()
         self.empty_display_type = "PLAIN_AXES"
         self.empty_display_size = 1.0
+
+    def select_get(self) -> bool:
+        return self.selected
+
+    def select_set(self, value: bool) -> None:
+        self.selected = bool(value)
+
+    def hide_get(self) -> bool:
+        return False
 
     @property
     def parent(self):
@@ -373,6 +392,217 @@ class _Store(list):
         return item
 
 
+class _NamedList(list):
+    def get(self, name, default=None):
+        for item in self:
+            if item.name == name:
+                return item
+        return default
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            item = self.get(key)
+            if item is None:
+                raise KeyError(key)
+            return item
+        return super().__getitem__(key)
+
+
+class FakeBoneColor:
+    def __init__(self) -> None:
+        self.palette = "DEFAULT"
+        self.custom = types.SimpleNamespace(
+            normal=(0.0, 0.0, 0.0), select=(0.0, 0.0, 0.0), active=(0.0, 0.0, 0.0), show_colored_constraints=False
+        )
+
+
+class FakeEditBone(_Named):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.head = (0.0, 0.0, 0.0)
+        self.tail = (0.0, 1.0, 0.0)
+        self.roll = 0.0
+        self.parent = None
+        self._use_connect = False
+        self.z_axis = None
+
+    @property
+    def use_connect(self):
+        return self._use_connect
+
+    @use_connect.setter
+    def use_connect(self, value) -> None:
+        self._use_connect = bool(value)
+        if value and self.parent is not None:
+            self.head = tuple(self.parent.tail)
+
+    def align_roll(self, vector) -> None:
+        self.z_axis = tuple(vector)
+
+
+class FakeEditBones(_NamedList):
+    def new(self, name: str) -> FakeEditBone:
+        bone = FakeEditBone(_unique(self, name))
+        self.append(bone)
+        return bone
+
+
+def _bone_matrix(edit: FakeEditBone) -> FakeMatrix:
+    direction = [edit.tail[i] - edit.head[i] for i in range(3)]
+    length = math.sqrt(sum(v * v for v in direction)) or 1.0
+    y = [v / length for v in direction]
+    if edit.z_axis is not None:
+        z = list(edit.z_axis)
+    else:
+        helper = [0.0, 0.0, 1.0] if abs(y[2]) < 0.9 else [1.0, 0.0, 0.0]
+        z = [
+            helper[0] - y[0] * sum(helper[i] * y[i] for i in range(3)),
+            helper[1] - y[1] * sum(helper[i] * y[i] for i in range(3)),
+            helper[2] - y[2] * sum(helper[i] * y[i] for i in range(3)),
+        ]
+    norm = math.sqrt(sum(v * v for v in z)) or 1.0
+    z = [v / norm for v in z]
+    x = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]]
+    return FakeMatrix(
+        [
+            [x[0], y[0], z[0], edit.head[0]],
+            [x[1], y[1], z[1], edit.head[1]],
+            [x[2], y[2], z[2], edit.head[2]],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+
+
+class FakeBone(_Named):
+    def __init__(self, edit: FakeEditBone) -> None:
+        super().__init__(edit.name)
+        self.edit = edit
+        self.head_local = tuple(edit.head)
+        self.tail_local = tuple(edit.tail)
+        self.matrix_local = _bone_matrix(edit)
+        self.parent_name = edit.parent.name if edit.parent is not None else None
+        self.use_connect = edit.use_connect
+        self.use_deform = True
+        self.color = FakeBoneColor()
+
+
+class FakeBoneCollection(_Named):
+    def __init__(self, name: str, parent=None) -> None:
+        super().__init__(name)
+        self.parent = parent
+        self.bones: list = []
+        self.is_visible = True
+        self.is_solo = False
+        self.is_expanded = True
+
+    def assign(self, bone) -> None:
+        self.bones.append(bone)
+
+
+class FakeBoneCollections(_NamedList):
+    def __init__(self) -> None:
+        super().__init__()
+        self.active = None
+
+    def new(self, name: str, parent=None) -> FakeBoneCollection:
+        item = FakeBoneCollection(name, parent)
+        self.append(item)
+        return item
+
+
+class FakeArmature(_Named):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.edit_bones = FakeEditBones()
+        self.bones = _NamedList()
+        self.collections = FakeBoneCollections()
+        self.collections_all = self.collections
+        self.display_type = "OCTAHEDRAL"
+        self.show_names = False
+        self.pose_position = "POSE"
+        self.use_fake_user = False
+
+    def finish_edit(self) -> None:
+        self.bones = _NamedList(FakeBone(edit) for edit in self.edit_bones)
+
+
+class FakePoseBone(_Named):
+    def __init__(self, bone: FakeBone) -> None:
+        super().__init__(bone.name)
+        self.bone = bone
+        self.location = (0.0, 0.0, 0.0)
+        self.rotation_mode = "QUATERNION"
+        self.rotation_euler = (0.0, 0.0, 0.0)
+        self.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        self.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
+        self.scale = (1.0, 1.0, 1.0)
+        self.color = FakeBoneColor()
+        self.hide = False
+
+    @property
+    def matrix_basis(self) -> FakeMatrix:
+        return _basis(self)
+
+    @property
+    def matrix(self) -> FakeMatrix:
+        return self.bone.matrix_local @ _basis(self)
+
+
+class FakePose:
+    def __init__(self, obj: "FakeObject") -> None:
+        self._obj = obj
+        self._bones = _NamedList()
+        self.ik_solver = "LEGACY"
+
+    @property
+    def bones(self) -> _NamedList:
+        armature = self._obj.data
+        existing = {item.name for item in self._bones}
+        for bone in armature.bones:
+            if bone.name not in existing:
+                self._bones.append(FakePoseBone(bone))
+        return self._bones
+
+
+class FakeModifier(_Named):
+    def __init__(self, name: str, modifier_type: str) -> None:
+        super().__init__(name)
+        self.type = modifier_type
+        self.object = None
+        self.show_viewport = True
+        self.show_render = True
+        self.vertex_group = ""
+        self.invert_vertex_group = False
+        self.use_vertex_groups = True
+        self.use_bone_envelopes = False
+        self.use_deform_preserve_volume = False
+        self.use_multi_modifier = False
+
+
+class FakeVertexGroups(_NamedList):
+    def new(self, *, name: str):
+        item = _Named(name)
+        self.append(item)
+        return item
+
+
+class FakeModifiers(_NamedList):
+    def new(self, name: str, modifier_type: str) -> FakeModifier:
+        item = FakeModifier(name, modifier_type)
+        self.append(item)
+        return item
+
+
+class _ViewObjects(list):
+    def __init__(self, store) -> None:
+        super().__init__()
+        self._store = store
+        self.active = None
+
+    def __iter__(self):
+        return iter(list(self._store))
+
+
 def make_fake_bpy() -> types.ModuleType:
     module = types.ModuleType("bpy")
     data = types.SimpleNamespace(
@@ -380,7 +610,9 @@ def make_fake_bpy() -> types.ModuleType:
         objects=_Store(FakeObject),
         collections=_Store(FakeCollection),
         materials=_Store(_Named),
+        armatures=_Store(FakeArmature),
     )
+    data.objects.remove = lambda item: data.objects.remove_item(item) if hasattr(data.objects, "remove_item") else list.remove(data.objects, item)
     root = FakeCollection("Scene Collection")
     scene = types.SimpleNamespace(collection=root)
     module.data = data
@@ -389,8 +621,19 @@ def make_fake_bpy() -> types.ModuleType:
     def update() -> None:
         updates["count"] += 1
 
-    view_layer = types.SimpleNamespace(update=update, updates=updates)
+    view_layer = types.SimpleNamespace(update=update, updates=updates, objects=_ViewObjects(data.objects))
     module.context = types.SimpleNamespace(scene=scene, collection=root, view_layer=view_layer)
+
+    def mode_set(mode: str):
+        active = view_layer.objects.active
+        if active is None:
+            raise RuntimeError("active object is required")
+        if active.mode == "EDIT" and mode != "EDIT" and isinstance(active.data, FakeArmature):
+            active.data.finish_edit()
+        active.mode = mode
+        return {"FINISHED"}
+
+    module.ops = types.SimpleNamespace(object=types.SimpleNamespace(mode_set=mode_set))
     return module
 
 

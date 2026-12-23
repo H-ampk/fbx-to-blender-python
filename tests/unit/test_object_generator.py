@@ -147,6 +147,7 @@ def test_existing_object_is_not_overwritten(capsys) -> None:
 
 def test_non_mesh_objects_are_reported(capsys) -> None:
     armature, armature_obj = armature_hierarchy()
+    armature.extracted = False
     camera = ObjectData(object_id="object-0001", name="Cam", object_type="CAMERA", original_type="CAMERA")
     light = ObjectData(object_id="object-0002", name="Lamp", object_type="LIGHT", original_type="LIGHT")
     empty = ObjectData(object_id="object-0003", name="Empty", object_type="EMPTY", original_type="EMPTY")
