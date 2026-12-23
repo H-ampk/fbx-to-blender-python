@@ -1,7 +1,510 @@
-"""自己完結型の Blender Python スクリプト組み立て。実装は Issue E 以降で行う。"""
+"""自己完結型の Blender Python スクリプト組み立て。bpy には依存しない。"""
 
 from __future__ import annotations
 
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
-def generate_script(*args: object, **kwargs: object) -> str:
-    raise NotImplementedError("スクリプト生成は未実装です（Issue E）。")
+from fbx_to_blender_python.generators.helpers import (
+    INDENT,
+    GenerationError,
+    py_str,
+    validate_python_source,
+)
+from fbx_to_blender_python.generators.mesh import MeshCodeGenerator, mesh_function_name
+from fbx_to_blender_python.generators.object import ObjectCodeGenerator, is_mesh_object
+from fbx_to_blender_python.schema import IDENTITY_MATRIX_4X4, MeshData, ObjectData, SceneData, TransformData
+from fbx_to_blender_python.serialization import SerializationError, scene_from_json
+from fbx_to_blender_python.validator import validate_scene
+
+DEFAULT_COLLECTION_NAME = "ReconstructedModel"
+_TRANSFORM_EPSILON = 1e-6
+
+
+@dataclass(frozen=True)
+class ScriptDiagnostic:
+    """生成コードへ埋め込む診断。"""
+
+    severity: str
+    code: str
+    message: str
+    target_id: str | None = None
+
+
+def _close(left: float, right: float) -> bool:
+    return abs(float(left) - float(right)) <= _TRANSFORM_EPSILON
+
+
+def _matrix_is_identity(matrix) -> bool:
+    return all(
+        _close(matrix[row][col], IDENTITY_MATRIX_4X4[row][col])
+        for row in range(4)
+        for col in range(4)
+    )
+
+
+def transform_is_default(transform: TransformData) -> bool:
+    """Blender の新規オブジェクトと同じ初期 Transform かどうか。IR は変更しない。"""
+    if not all(_close(value, 0.0) for value in transform.location):
+        return False
+    if not all(_close(value, 1.0) for value in transform.scale):
+        return False
+    mode = transform.rotation_mode
+    if mode == "QUATERNION":
+        w, x, y, z = transform.rotation_quaternion
+        if not (_close(abs(w), 1.0) and _close(x, 0.0) and _close(y, 0.0) and _close(z, 0.0)):
+            return False
+    elif mode == "AXIS_ANGLE":
+        if not _close(transform.rotation_axis_angle[0], 0.0):
+            return False
+    else:
+        if not all(_close(value, 0.0) for value in transform.rotation_euler):
+            return False
+    return (
+        _matrix_is_identity(transform.matrix_local)
+        and _matrix_is_identity(transform.matrix_world)
+        and _matrix_is_identity(transform.matrix_parent_inverse)
+    )
+
+
+def _unsupported_present(unsupported: dict, key: str) -> bool:
+    payload = unsupported.get(key)
+    if isinstance(payload, dict):
+        return bool(payload.get("present"))
+    return bool(payload)
+
+
+def _mesh_deferred(mesh: MeshData) -> list[str]:
+    deferred: list[str] = []
+    if mesh.uv_layers or _unsupported_present(mesh.unsupported, "uv_layers"):
+        deferred.append("UV")
+    if mesh.material_indices or _unsupported_present(mesh.unsupported, "materials"):
+        deferred.append("マテリアル")
+    if mesh.normals is not None or _unsupported_present(mesh.unsupported, "custom_normals"):
+        deferred.append("カスタム法線")
+    if mesh.color_attributes or _unsupported_present(mesh.unsupported, "color_attributes"):
+        deferred.append("頂点カラー")
+    if mesh.shape_keys or _unsupported_present(mesh.unsupported, "shape_keys"):
+        deferred.append("シェイプキー")
+    return deferred
+
+
+def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
+    """未復元の情報を診断として列挙する。IR は読み取るだけ。"""
+    diagnostics: list[ScriptDiagnostic] = []
+    mesh_objects = [obj for obj in scene.objects if is_mesh_object(obj)]
+
+    transformed = [obj for obj in mesh_objects if not transform_is_default(obj.transform)]
+    for obj in transformed:
+        diagnostics.append(
+            ScriptDiagnostic(
+                "WARNING",
+                "TRANSFORM_NOT_RESTORED",
+                f"オブジェクト {obj.name!r} の Transform は未復元です。初期状態で生成します。",
+                obj.object_id,
+            )
+        )
+    parented = [obj for obj in scene.objects if obj.parent_id is not None]
+    for obj in parented:
+        diagnostics.append(
+            ScriptDiagnostic(
+                "WARNING",
+                "PARENT_NOT_RESTORED",
+                f"オブジェクト {obj.name!r} の親子関係は未復元です。",
+                obj.object_id,
+            )
+        )
+    if transformed or parented:
+        diagnostics.insert(
+            0,
+            ScriptDiagnostic(
+                "WARNING",
+                "PARTIAL_SCENE_RECONSTRUCTION",
+                "Transform または親子関係が未復元のため、この結果は完全なシーン再現ではありません。",
+            ),
+        )
+
+    for mesh in scene.meshes:
+        deferred = _mesh_deferred(mesh)
+        if deferred:
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "MESH_DATA_NOT_RESTORED",
+                    f"メッシュ {mesh.name!r} の次の情報は未復元です: {', '.join(deferred)}",
+                    mesh.mesh_id,
+                )
+            )
+    for obj in mesh_objects:
+        deferred = []
+        if obj.material_slots or _unsupported_present(obj.unsupported, "materials"):
+            deferred.append("マテリアルスロット")
+        if obj.vertex_groups or _unsupported_present(obj.unsupported, "weights"):
+            deferred.append("頂点グループ")
+        if obj.modifiers:
+            deferred.append("モディファイア")
+        if _unsupported_present(obj.unsupported, "animation"):
+            deferred.append("アニメーション")
+        if deferred:
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "OBJECT_DATA_NOT_RESTORED",
+                    f"オブジェクト {obj.name!r} の次の情報は未復元です: {', '.join(deferred)}",
+                    obj.object_id,
+                )
+            )
+    if scene.materials or scene.textures:
+        diagnostics.append(
+            ScriptDiagnostic("WARNING", "MATERIALS_NOT_RESTORED", "マテリアルとテクスチャは未復元です。")
+        )
+    if scene.armatures:
+        diagnostics.append(
+            ScriptDiagnostic("WARNING", "ARMATURES_NOT_RESTORED", "アーマチュアは未復元です。")
+        )
+    if scene.animations:
+        diagnostics.append(
+            ScriptDiagnostic("WARNING", "ANIMATIONS_NOT_RESTORED", "アニメーションは未復元です。")
+        )
+    return diagnostics
+
+
+def _diagnostic_literal(item: ScriptDiagnostic, level: int) -> list[str]:
+    pad = INDENT * level
+    inner = INDENT * (level + 1)
+    target = "None" if item.target_id is None else py_str(item.target_id)
+    return [
+        f"{pad}{{",
+        f"{inner}'severity': {py_str(item.severity)},",
+        f"{inner}'code': {py_str(item.code)},",
+        f"{inner}'message': {py_str(item.message)},",
+        f"{inner}'target_id': {target},",
+        f"{pad}}},",
+    ]
+
+
+_RUNTIME = '''
+def _diagnose(diagnostics, severity, code, message, **context):
+    item = {
+        'severity': severity,
+        'code': code,
+        'message': message,
+        'target_id': context.pop('object_id', None),
+    }
+    if context:
+        item['context'] = context
+    diagnostics.append(item)
+
+
+def _verify_mesh(mesh, mesh_id, vertices, faces):
+    if len(mesh.vertices) != len(vertices):
+        raise RuntimeError(
+            f"メッシュ {mesh_id} の頂点数が一致しません: "
+            f"expected={len(vertices)} actual={len(mesh.vertices)}"
+        )
+    if len(mesh.polygons) != len(faces):
+        raise RuntimeError(
+            f"メッシュ {mesh_id} の面数が一致しません: "
+            f"expected={len(faces)} actual={len(mesh.polygons)}"
+        )
+
+
+def _apply_smooth_flags(mesh, mesh_id, smooth_flags):
+    if len(mesh.polygons) != len(smooth_flags):
+        raise RuntimeError(
+            f"メッシュ {mesh_id} のスムーズフラグ数が面数と一致しません: "
+            f"polygons={len(mesh.polygons)} smooth_flags={len(smooth_flags)}"
+        )
+    for polygon, use_smooth in zip(mesh.polygons, smooth_flags):
+        polygon.use_smooth = use_smooth
+
+
+def _create_object(objects, meshes, collection, diagnostics, *, object_id, name, mesh_id):
+    mesh = meshes[mesh_id]
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    obj['fbx_to_blender_object_id'] = object_id
+    if obj.name != name:
+        _diagnose(
+            diagnostics,
+            'INFO',
+            'OBJECT_RENAMED',
+            f"同名オブジェクトが既に存在するため、{name!r} は {obj.name!r} として生成しました。",
+            object_id=object_id,
+            requested_name=name,
+            actual_name=obj.name,
+        )
+    objects[object_id] = obj
+    return obj
+'''
+
+
+_EXTENSIONS = '''
+def restore_transforms(objects, diagnostics):
+    """Issue #7 で Transform を復元する拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def restore_hierarchy(objects, diagnostics):
+    """Issue #7 で親子関係を復元する拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def restore_uvs(meshes, diagnostics):
+    """UV 復元の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def restore_materials(meshes, objects, diagnostics):
+    """マテリアル復元の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def create_armatures(objects, collection, diagnostics):
+    """アーマチュア生成の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def apply_weights(objects, diagnostics):
+    """ウェイト設定の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def create_shape_keys(meshes, diagnostics):
+    """シェイプキー生成の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def report_diagnostics(diagnostics):
+    for item in diagnostics:
+        target = item.get('target_id')
+        suffix = f" [{target}]" if target else ""
+        print(f"{item['severity'].lower()}: {item['code']}{suffix}: {item['message']}")
+'''
+
+
+class PythonScriptGenerator:
+    """SceneData から、Blender 内で単独実行できる Python スクリプトを生成する。"""
+
+    def __init__(
+        self,
+        *,
+        collection_name: str = DEFAULT_COLLECTION_NAME,
+        mesh_generator: MeshCodeGenerator | None = None,
+        object_generator: ObjectCodeGenerator | None = None,
+    ) -> None:
+        if not isinstance(collection_name, str) or not collection_name:
+            raise GenerationError("コレクション名は空でない文字列である必要があります。", code="INVALID_STRING")
+        self.collection_name = collection_name
+        self.mesh_generator = mesh_generator or MeshCodeGenerator()
+        self.object_generator = object_generator or ObjectCodeGenerator()
+
+    def generate(self, scene: SceneData) -> str:
+        """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
+        self._validate(scene)
+        source = self._assemble(scene)
+        validate_python_source(source)
+        return source
+
+    def write(self, scene: SceneData, output_path: str | os.PathLike[str]) -> Path:
+        """スクリプトを UTF-8 で書き出す。生成に失敗した場合は既存ファイルを変えない。"""
+        source = self.generate(scene)
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(source)
+            os.replace(temp_name, path)
+        except BaseException:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+            raise
+        return path
+
+    def generate_from_json(self, text: str) -> str:
+        """IR JSON 文字列からスクリプトを生成する。"""
+        return self.generate(load_scene_json(text))
+
+    def generate_from_json_file(self, path: str | os.PathLike[str]) -> str:
+        """IR JSON ファイルからスクリプトを生成する。"""
+        return self.generate(load_scene_json_file(path))
+
+    def _validate(self, scene: SceneData) -> None:
+        if not isinstance(scene, SceneData):
+            raise GenerationError("SceneData を指定してください。", code="INVALID_SCENE")
+        result = validate_scene(scene)
+        if not result.ok:
+            details = [f"{issue.code}: {issue.message}" for issue in result.errors]
+            raise GenerationError(
+                "IR のバリデーションに失敗したため、コード生成を中止しました。",
+                code="VALIDATION_FAILED",
+                details=details,
+            )
+
+    def _assemble(self, scene: SceneData) -> str:
+        diagnostics = collect_diagnostics(scene)
+        referenced = {obj.data_id for obj in scene.objects if is_mesh_object(obj)}
+        mesh_ids = {mesh.mesh_id for mesh in scene.meshes}
+        for obj in scene.objects:
+            if is_mesh_object(obj) and obj.data_id not in mesh_ids:
+                raise GenerationError(
+                    f"オブジェクト {obj.object_id!r} が存在しないメッシュ {obj.data_id!r} を参照しています。",
+                    code="MISSING_MESH_REFERENCE",
+                )
+
+        parts: list[str] = [self._header(diagnostics)]
+        parts.append("import bpy\n")
+        parts.append(f"COLLECTION_NAME = {py_str(self.collection_name)}\n")
+
+        diag_lines = ["STATIC_DIAGNOSTICS = ["]
+        for item in diagnostics:
+            diag_lines.extend(_diagnostic_literal(item, 1))
+        diag_lines.append("]")
+        if not diagnostics:
+            diag_lines = ["STATIC_DIAGNOSTICS = []"]
+        parts.append("\n".join(diag_lines) + "\n")
+
+        parts.append(_RUNTIME.lstrip("\n"))
+
+        for index, mesh in enumerate(scene.meshes):
+            parts.append(
+                self.mesh_generator.generate_function(
+                    mesh,
+                    index,
+                    keep_unused=mesh.mesh_id not in referenced,
+                )
+            )
+
+        create_meshes = [
+            "def create_meshes():",
+            f"{INDENT}meshes = {{}}",
+        ]
+        for index in range(len(scene.meshes)):
+            create_meshes.append(f"{INDENT}{mesh_function_name(index)}(meshes)")
+        create_meshes.append(f"{INDENT}return meshes")
+        parts.append("\n".join(create_meshes) + "\n")
+
+        create_objects = [
+            "def create_objects(meshes, collection=None, diagnostics=None):",
+            f"{INDENT}if collection is None:",
+            f"{INDENT}{INDENT}collection = create_collection()",
+            f"{INDENT}if diagnostics is None:",
+            f"{INDENT}{INDENT}diagnostics = []",
+            f"{INDENT}objects = {{}}",
+        ]
+        object_blocks = [self.object_generator.generate(obj) for obj in scene.objects]
+        objects_text = "\n".join(create_objects) + "\n"
+        if object_blocks:
+            objects_text += "\n".join(block.rstrip("\n") for block in object_blocks) + "\n"
+        objects_text += f"{INDENT}return objects\n"
+        parts.append(objects_text)
+
+        parts.append(
+            "def create_collection():\n"
+            f"{INDENT}# 既存コレクションは再利用せず、常に新しい専用コレクションを作る。\n"
+            f"{INDENT}collection = bpy.data.collections.new(COLLECTION_NAME)\n"
+            f"{INDENT}bpy.context.scene.collection.children.link(collection)\n"
+            f"{INDENT}collection['fbx_to_blender_collection'] = True\n"
+            f"{INDENT}return collection\n"
+        )
+        parts.append(_EXTENSIONS.lstrip("\n"))
+        parts.append(
+            "def main():\n"
+            f"{INDENT}diagnostics = [dict(item) for item in STATIC_DIAGNOSTICS]\n"
+            f"{INDENT}collection = create_collection()\n"
+            f"{INDENT}meshes = create_meshes()\n"
+            f"{INDENT}objects = create_objects(meshes, collection, diagnostics)\n"
+            "\n"
+            f"{INDENT}# 後続 Issue の拡張ポイント。\n"
+            f"{INDENT}create_armatures(objects, collection, diagnostics)\n"
+            f"{INDENT}restore_transforms(objects, diagnostics)\n"
+            f"{INDENT}restore_hierarchy(objects, diagnostics)\n"
+            f"{INDENT}restore_uvs(meshes, diagnostics)\n"
+            f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
+            f"{INDENT}apply_weights(objects, diagnostics)\n"
+            f"{INDENT}create_shape_keys(meshes, diagnostics)\n"
+            "\n"
+            f"{INDENT}report_diagnostics(diagnostics)\n"
+            f"{INDENT}print(\n"
+            f"{INDENT}{INDENT}f\"reconstructed: collection={{collection.name}} \"\n"
+            f"{INDENT}{INDENT}f\"meshes={{len(meshes)}} objects={{len(objects)}}\"\n"
+            f"{INDENT})\n"
+            f"{INDENT}return objects\n"
+        )
+        parts.append('if __name__ == "__main__":\n' f"{INDENT}main()\n")
+        return "\n\n\n".join(part.rstrip("\n") for part in parts) + "\n"
+
+    def _header(self, diagnostics: list[ScriptDiagnostic]) -> str:
+        lines = [
+            "# -*- coding: utf-8 -*-",
+            '"""Blender メッシュ再構築スクリプト。',
+            "",
+            "このスクリプトは bpy だけを使い、Blender 内で単独実行できる。",
+            "元の FBX ファイル、IR JSON、変換ツールは必要ない。",
+            "",
+            "既存のオブジェクト、マテリアル、ユーザー設定は削除・変更しない。",
+            "生成したモデルは新しい専用コレクションへまとめる。",
+            "",
+            "このスクリプトに含まれるモデルデータには、元モデルの利用規約が引き続き適用される。",
+            "変換ツール本体の MIT ライセンスは、このモデルデータには適用されない。",
+            "",
+            "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、MESH オブジェクト。",
+        ]
+        if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):
+            lines.extend(
+                [
+                    "",
+                    "注意: Transform または親子関係は未復元です。",
+                    "オブジェクトは初期 Transform で生成されるため、完全なシーン再現ではありません。",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "",
+                    "注意: Transform と親子関係はこのスクリプトでは復元しません。",
+                ]
+            )
+        lines.append('"""')
+        return "\n".join(lines) + "\n"
+
+
+def load_scene_json(text: str) -> SceneData:
+    try:
+        return scene_from_json(text)
+    except SerializationError as exc:
+        raise GenerationError(f"IR JSON を読み込めません: {exc}", code=exc.code) from exc
+
+
+def load_scene_json_file(path: str | os.PathLike[str]) -> SceneData:
+    file_path = Path(path)
+    try:
+        text = file_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise GenerationError(f"IR JSON を開けません: {file_path}: {exc}", code="IR_NOT_READABLE") from exc
+    except UnicodeDecodeError as exc:
+        raise GenerationError(f"IR JSON が UTF-8 ではありません: {file_path}", code="IR_NOT_READABLE") from exc
+    return load_scene_json(text)
+
+
+def generate_script(scene: SceneData, **kwargs: object) -> str:
+    """互換用の関数形式。"""
+    collection_name = kwargs.get("collection_name", DEFAULT_COLLECTION_NAME)
+    return PythonScriptGenerator(collection_name=str(collection_name)).generate(scene)
+
+
+__all__ = [
+    "DEFAULT_COLLECTION_NAME",
+    "PythonScriptGenerator",
+    "ScriptDiagnostic",
+    "collect_diagnostics",
+    "generate_script",
+    "load_scene_json",
+    "load_scene_json_file",
+    "transform_is_default",
+]

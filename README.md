@@ -10,7 +10,7 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-Blender CLI、独自モデルの FBX 往復、FBX インポーター、中間データ構造、メッシュ抽出を Blender 5.3.1 で確認済みです。再構築コード生成は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/mesh_extraction.md](docs/mesh_extraction.md) を参照してください。
+Blender CLI、独自モデルの FBX 往復、FBX インポーター、中間データ構造、メッシュ抽出、メッシュ再構築コード生成を Blender 5.3.1 で確認済みです。Transform、親子関係、UV、マテリアル、アーマチュアの復元は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/mesh_extraction.md](docs/mesh_extraction.md)、[docs/code_generation.md](docs/code_generation.md) を参照してください。
 
 ## 対応環境
 
@@ -33,9 +33,9 @@ $env:BLENDER_EXECUTABLE = "C:\Program Files (x86)\Steam\steamapps\common\Blender
 & $env:BLENDER_EXECUTABLE --background --factory-startup --python-expr "import bpy; print(bpy.app.version_string)"
 ```
 
-## 想定する使い方
+## 使い方
 
-変換機能の実装後は、次のコマンドを想定しています。
+FBX から再構築スクリプトを生成します。
 
 ```bash
 blender --background --python main.py -- \
@@ -43,18 +43,19 @@ blender --background --python main.py -- \
   --output model.py
 ```
 
-生成したスクリプトは、元の FBX ファイルなしで実行できることを目標とします。
+生成したスクリプトは、元の FBX ファイルなしで Blender 内で単独実行できます。
 
 ```bash
-blender --background --python model.py
+blender --background --python-exit-code 1 --python model.py
 ```
 
 Windows では、`blender.exe` のフルパスを指定してください。
 
-現時点の `main.py` は入力 FBX を検証し、Blender 内でインポートとメッシュ抽出を行います。中間データは `--output-ir` で JSON 出力できます。再構築コードの生成は未実装です。
+中間データは `--output-ir` で JSON 出力できます。IR JSON からは Blender なしで再構築スクリプトを生成できます。
 
 ```powershell
 & $env:BLENDER_EXECUTABLE --background --factory-startup --python main.py -- --input model.fbx --output-ir model.json
+python main.py --input-ir model.json --output model.py
 ```
 
 ## 処理の流れ

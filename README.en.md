@@ -10,7 +10,7 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-Blender CLI, FBX round-trip of an original test model, the FBX importer, the intermediate representation, and mesh extraction have been verified on Blender 5.3.1. Reconstruction code generation is not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md), [docs/intermediate_representation.md](docs/intermediate_representation.md), and [docs/mesh_extraction.md](docs/mesh_extraction.md).
+Blender CLI, FBX round-trip of an original test model, the FBX importer, the intermediate representation, mesh extraction, and mesh reconstruction code generation have been verified on Blender 5.3.1. Restoring transforms, parenting, UVs, materials, and armatures is not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md), [docs/intermediate_representation.md](docs/intermediate_representation.md), [docs/mesh_extraction.md](docs/mesh_extraction.md), and [docs/code_generation.md](docs/code_generation.md).
 
 ## Supported environment
 
@@ -33,9 +33,9 @@ $env:BLENDER_EXECUTABLE = "C:\Program Files (x86)\Steam\steamapps\common\Blender
 & $env:BLENDER_EXECUTABLE --background --factory-startup --python-expr "import bpy; print(bpy.app.version_string)"
 ```
 
-## Intended usage
+## Usage
 
-After conversion is implemented, the planned commands are:
+Generate a reconstruction script from an FBX file:
 
 ```bash
 blender --background --python main.py -- \
@@ -43,18 +43,19 @@ blender --background --python main.py -- \
   --output model.py
 ```
 
-The generated script is intended to run without the original FBX file:
+The generated script runs inside Blender on its own, without the original FBX file:
 
 ```bash
-blender --background --python model.py
+blender --background --python-exit-code 1 --python model.py
 ```
 
 On Windows, pass the full path to `blender.exe`.
 
-The current `main.py` validates the input FBX and, inside Blender, imports the scene and extracts mesh data. Intermediate data can be written as JSON with `--output-ir`. Reconstruction code generation is not implemented.
+Intermediate data can be written as JSON with `--output-ir`. A reconstruction script can also be generated from IR JSON without Blender.
 
 ```powershell
 & $env:BLENDER_EXECUTABLE --background --factory-startup --python main.py -- --input model.fbx --output-ir model.json
+python main.py --input-ir model.json --output model.py
 ```
 
 ## Pipeline
