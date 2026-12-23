@@ -117,7 +117,7 @@ EMPTY はオブジェクト名、`object_id`、Transform、親子関係を保持
 
 Issue #4 の方針どおり、再構築の基準は TRS と `matrix_parent_inverse` である。IR の `matrix_local` と `matrix_world` は比較用にだけ埋め込む。
 
-`bpy.context.view_layer.update()` の後、再構築後の行列と IR の行列を許容誤差 `1e-4` で比較する。差異がある場合は `TRANSFORM_MATRIX_MISMATCH` を出し、次のような原因候補を記録する。
+`bpy.context.view_layer.update()` の後、再構築後の `matrix_local`、`matrix_world`、`matrix_parent_inverse` と IR の行列を許容誤差 `1e-4` で比較する。親がないオブジェクトでは `matrix_parent_inverse` が他の行列に影響しないため、単独でも比較する。ワールド空間の頂点座標は統合テストで比較する。差異がある場合は `TRANSFORM_MATRIX_MISMATCH` を出し、次のような原因候補を記録する。
 
 - 未対応の回転モード
 - 未対応の親子関係形式
@@ -139,6 +139,7 @@ Issue #4 の方針どおり、再構築の基準は TRS と `matrix_parent_inver
 | `OBJECT_SUBSTITUTED` | 未対応オブジェクトを EMPTY で代替した。元のタイプと理由を含む |
 | `OBJECT_NOT_RESTORED` | 未対応オブジェクトを生成しなかった |
 | `UNSUPPORTED_PARENT_TYPE` | `OBJECT` 以外の親子関係形式 |
+| `PARENT_TYPE_UNKNOWN` | IR に親子関係の形式が記録されていない（INFO）。`OBJECT` として復元したという制約を明示する |
 | `TRANSFORM_MATRIX_MISMATCH` | 再構築後の行列が IR の行列と許容範囲を超えて異なる |
 
 復元できた Transform と親子関係には未復元警告を出さない。UV、マテリアル、アーマチュアなどの未復元診断は維持する。
@@ -154,7 +155,7 @@ Issue #4 の方針どおり、再構築の基準は TRS と `matrix_parent_inver
 | `drivers` | ドライバの有無 |
 | `empty_display` | EMPTY の表示形式と表示サイズ |
 
-これらのキーがない古い IR も読み込める。その場合、親子関係形式は `OBJECT` とみなし、EMPTY の表示情報は復元しない。
+これらのキーがない古い IR も読み込める。その場合、親子関係形式は `OBJECT` とみなし、`PARENT_TYPE_UNKNOWN` で制約を明示する。EMPTY の表示情報は復元しない。
 
 ## テスト
 

@@ -138,6 +138,12 @@ def plan_objects(scene: SceneData) -> dict[str, ObjectPlan]:
     return plans
 
 
+def parent_type_recorded(obj: ObjectData) -> bool:
+    """IR に親子関係の形式が記録されているかどうか。"""
+    payload = obj.unsupported.get("parent_type") if isinstance(obj.unsupported, dict) else None
+    return isinstance(payload, dict) and bool(payload.get("parent_type"))
+
+
 def parent_type_info(obj: ObjectData) -> tuple[str, str]:
     """IR に記録された親子関係の形式とボーン名。記録がなければ OBJECT。"""
     payload = obj.unsupported.get("parent_type") if isinstance(obj.unsupported, dict) else None

@@ -234,3 +234,20 @@ def test_runtime_missing_parent_is_reported() -> None:
     namespace["restore_hierarchy"](partial, diagnostics)
     assert [item["code"] for item in diagnostics] == ["PARENT_NOT_RESTORED"]
     assert diagnostics[0]["context"]["parent_id"] == "object-0000"
+
+
+def test_unrecorded_parent_type_is_disclosed() -> None:
+    scene = _scene([_obj(0, "Root", "EMPTY"), _mesh(1, "Body", 0)])
+    unknown = [item for item in collect_diagnostics(scene) if item.code == "PARENT_TYPE_UNKNOWN"]
+    assert len(unknown) == 1
+    assert unknown[0].severity == "INFO"
+    assert unknown[0].target_id == "object-0001"
+    assert "OBJECT" in unknown[0].message
+
+
+def test_recorded_object_parent_type_is_not_disclosed() -> None:
+    child = _mesh(1, "Body", 0, unsupported={"parent_type": {"present": False, "parent_type": "OBJECT"}})
+    scene = _scene([_obj(0, "Root", "EMPTY"), child])
+    codes = [item.code for item in collect_diagnostics(scene)]
+    assert "PARENT_TYPE_UNKNOWN" not in codes
+    assert "UNSUPPORTED_PARENT_TYPE" not in codes

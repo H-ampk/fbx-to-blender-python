@@ -180,6 +180,25 @@ def test_matching_matrices_do_not_warn() -> None:
     assert "PARTIAL_SCENE_RECONSTRUCTION" not in [item.code for item in collect_diagnostics(scene)]
 
 
+def test_root_parent_inverse_mismatch_is_reported() -> None:
+    # 親がないオブジェクトの matrix_parent_inverse は matrix_local / matrix_world に影響しない。
+    scene = _scene(TransformData())
+    _snapshot_from_fake(scene)
+    namespace, objects = _run(scene)
+    rebuilt = objects["object-0000"]
+    changed = FakeMatrix()
+    changed_rows = [list(row) for row in changed.to_list()]
+    changed_rows[0][3] = 3.0
+    rebuilt.matrix_parent_inverse = FakeMatrix(changed_rows)
+    diagnostics: list[dict] = []
+    namespace["verify_transforms"](objects, diagnostics)
+    mismatch = [item for item in diagnostics if item["code"] == "TRANSFORM_MATRIX_MISMATCH"]
+    assert len(mismatch) == 1
+    assert mismatch[0]["context"]["matrix_parent_inverse_error"] == pytest.approx(3.0)
+    assert mismatch[0]["context"]["matrix_world_error"] <= TOLERANCE
+    assert rebuilt.matrix_parent_inverse[0][3] == 3.0
+
+
 def test_matrix_mismatch_is_reported_without_overwriting() -> None:
     # 行列スナップショットが TRS と矛盾する IR。
     scene = _scene(TransformData(location=(5.0, 0.0, 0.0)))

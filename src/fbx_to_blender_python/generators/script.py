@@ -21,6 +21,7 @@ from fbx_to_blender_python.generators.hierarchy import (
     HierarchyCodeGenerator,
     ObjectPlan,
     parent_type_info,
+    parent_type_recorded,
     plan_objects,
 )
 from fbx_to_blender_python.generators.mesh import MeshCodeGenerator, mesh_function_name
@@ -150,6 +151,18 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
                     obj.object_id,
                 )
             )
+        if not parent_type_recorded(obj):
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "INFO",
+                    "PARENT_TYPE_UNKNOWN",
+                    f"オブジェクト {obj.name!r} の親子関係形式は IR に記録されていないため、"
+                    "通常のオブジェクト親子関係（OBJECT）として復元します。"
+                    "ボーンペアレントなどの特殊な形式だったかどうかは判定できません。",
+                    obj.object_id,
+                )
+            )
+            continue
         parent_type, parent_bone = parent_type_info(obj)
         if parent_type not in SUPPORTED_PARENT_TYPES:
             partial = True

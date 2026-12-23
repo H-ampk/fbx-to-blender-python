@@ -161,14 +161,27 @@ def _matrix_error(actual, expected):
     return error
 
 
-def _verify_transform(objects, diagnostics, *, object_id, matrix_local, matrix_world, causes):
+def _verify_transform(
+    objects,
+    diagnostics,
+    *,
+    object_id,
+    matrix_local,
+    matrix_world,
+    matrix_parent_inverse,
+    causes,
+):
     obj = objects.get(object_id)
     if obj is None:
         return 0.0
     local_error = _matrix_error(obj.matrix_local, matrix_local)
     world_error = _matrix_error(obj.matrix_world, matrix_world)
-    if local_error <= _TRANSFORM_TOLERANCE and world_error <= _TRANSFORM_TOLERANCE:
-        return max(local_error, world_error)
+    # 親がないオブジェクトでは matrix_parent_inverse が matrix_local / matrix_world に
+    # 影響しないため、単独でも比較する。
+    inverse_error = _matrix_error(obj.matrix_parent_inverse, matrix_parent_inverse)
+    error = max(local_error, world_error, inverse_error)
+    if error <= _TRANSFORM_TOLERANCE:
+        return error
     reasons = list(causes)
     ancestor = obj.parent
     while ancestor is not None:
@@ -193,10 +206,11 @@ def _verify_transform(objects, diagnostics, *, object_id, matrix_local, matrix_w
         object_id=object_id,
         matrix_local_error=local_error,
         matrix_world_error=world_error,
+        matrix_parent_inverse_error=inverse_error,
         tolerance=_TRANSFORM_TOLERANCE,
         causes=reasons,
     )
-    return max(local_error, world_error)
+    return error
 '''
 
 
@@ -287,6 +301,7 @@ class TransformCodeGenerator:
                     f"{arg}object_id={py_str(obj.object_id)},",
                     f"{arg}matrix_local={matrix_literal(transform.matrix_local, label=label + ' matrix_local', level=2)},",
                     f"{arg}matrix_world={matrix_literal(transform.matrix_world, label=label + ' matrix_world', level=2)},",
+                    f"{arg}matrix_parent_inverse={matrix_literal(transform.matrix_parent_inverse, label=label + ' matrix_parent_inverse', level=2)},",
                     f"{arg}causes={causes_literal},",
                     f"{pad}))",
                 ]
