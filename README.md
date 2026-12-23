@@ -10,19 +10,28 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-初期リポジトリ構成のみです。変換機能は未実装です。未検証の機能を動作確認済みとしては扱いません。
+Blender CLI と基本的な `bpy` 操作、独自モデルの FBX 往復を Blender 5.3.1 で確認済みです。FBX から Python コードへの変換機能は未実装です。未検証の機能を動作確認済みとしては扱いません。
 
 ## 対応環境
 
 | 項目 | 内容 |
 |---|---|
-| 初期検証対象 | Blender 4.5 LTS |
-| ローカルで確認した Blender | 5.3.1（Steam 版、`C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`） |
+| 検証済み Blender | 5.3.1（Windows / Steam 版） |
 | Blender 同梱 Python | 3.13.13 |
+| 初期検証対象 | Blender 4.5 LTS（未導入・未検証） |
 | 開発用 Python | 3.11 以上。ローカルでは 3.12.10、3.13.7、Anaconda 3.14.6 を確認 |
-| OS | Windows を含む。CLI は `blender --background` を前提とする |
+| OS | Windows で CLI を検証済み |
 
-Blender 4.5 LTS はこの環境にインストールされていません。変換処理の動作確認は、いずれの Blender バージョンでもまだ実施していません。
+詳細は [docs/environment.md](docs/environment.md) を参照してください。
+
+## Blender 実行ファイルの指定
+
+パスはソースコードに固定しません。優先順位は CLI 引数、環境変数 `BLENDER_EXECUTABLE`、PATH です。
+
+```powershell
+$env:BLENDER_EXECUTABLE = "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"
+& $env:BLENDER_EXECUTABLE --background --factory-startup --python-expr "import bpy; print(bpy.app.version_string)"
+```
 
 ## 想定する使い方
 
@@ -64,7 +73,14 @@ python -m pip install -e ".[dev]"
 python -m pytest tests/unit
 ```
 
-Blender に依存しない単体テストと、Blender 上で実行する統合テストを分けます。テスト用モデルは、原則として Blender Python で動的に生成します。商用アバターや第三者の FBX はリポジトリに含めません。
+Blender がある環境では統合テストを実行します。
+
+```powershell
+$env:BLENDER_EXECUTABLE = "C:\path\to\blender.exe"
+python -m pytest tests/integration
+```
+
+Blender に依存しない単体テストと、Blender 上で実行する統合テストを分けます。Blender が見つからない場合、統合テストは理由付きでスキップします。テスト用モデルは Blender Python で動的に生成します。商用アバターや第三者の FBX はリポジトリに含めません。
 
 ## ライセンスと入力モデル
 

@@ -25,3 +25,6 @@ where = ["src"]
 pythonpath = ["src"]
 testpaths = ["tests/unit"]
 addopts = "-q"
+markers = [
+    "integration: Blender CLI が必要な統合テスト",
+]

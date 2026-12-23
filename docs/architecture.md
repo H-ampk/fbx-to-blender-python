@@ -27,6 +27,7 @@ FBX
 | パス | 役割 |
 |---|---|
 | `main.py` | Blender CLI から呼ばれるエントリポイント |
+| `src/fbx_to_blender_python/blender_cli.py` | 通常の Python から Blender CLI を起動する |
 | `src/fbx_to_blender_python/importer.py` | FBX インポート |
 | `src/fbx_to_blender_python/schema.py` | 中間データ構造 |
 | `src/fbx_to_blender_python/extractors/` | メッシュ、マテリアル、テクスチャ、アーマチュア、ウェイト、シェイプキーの抽出 |
