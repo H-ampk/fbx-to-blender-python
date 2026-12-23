@@ -112,7 +112,7 @@ Transform:
   --output-ir model.json
 ```
 
-JSON を書く前に `validate_scene()` を実行する。エラーがある場合はファイルを正常な変換結果として扱わず、終了コード 1 を返す。`--output model.py` の再構築コード生成は未実装のため、抽出後も終了コード 2 を返す。
+JSON を書く前に `validate_scene()` を実行する。エラーがある場合はファイルを正常な変換結果として扱わず、終了コード 1 を返す。`--output model.py` の再構築コード生成は [code_generation.md](code_generation.md) を参照する。
 
 ## テスト
 
@@ -139,5 +139,5 @@ Blender 5.3.1 で、独自生成した 201 x 201 頂点の格子（頂点数 404
 
 - 評価済みメッシュは抽出しない
 - マテリアルインデックスとスロットは後続 Issue まで空のままにする
-- Transform の再構築は Issue #6 以降で扱う
+- Transform の再構築は Issue #7 で扱う
 - 実際のモデルから生成した IR や JSON はリポジトリへ含めない

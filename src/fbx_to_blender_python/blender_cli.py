@@ -69,6 +69,7 @@ def run_blender(
     executable: str | os.PathLike[str] | None = None,
     timeout: float | None = 120,
     env: Mapping[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """解決した Blender 実行ファイルでコマンドを実行する。"""
     blender = resolve_blender_executable(executable, env=env)
@@ -86,6 +87,7 @@ def run_blender(
         timeout=timeout,
         check=False,
         env=run_env,
+        cwd=str(cwd) if cwd is not None else None,
     )
 
 
