@@ -13,15 +13,14 @@ from fbx_to_blender_python.schema import Diagnostic, Mat4, Vec2, Vec3, Vec4, mak
 
 
 NOT_EXTRACTED = "NOT_EXTRACTED"
+EXTRACTED = "EXTRACTED"
 
 DEFERRED_FEATURES: tuple[str, ...] = (
-    "uv",
     "materials",
     "textures",
     "armature_details",
     "weights",
     "shape_keys",
-    "custom_normals",
     "animation",
     "camera_light_settings",
 )
@@ -102,6 +101,13 @@ def diagnostic(
 def deferred_payload(*, present: bool, **details: Any) -> dict[str, Any]:
     """未抽出と未存在を区別するための unsupported 欄。"""
     payload = {"status": NOT_EXTRACTED, "present": present}
+    payload.update(details)
+    return payload
+
+
+def extracted_payload(*, present: bool, **details: Any) -> dict[str, Any]:
+    """抽出済みの情報であることを示す欄。"""
+    payload = {"status": EXTRACTED, "present": present}
     payload.update(details)
     return payload
 

@@ -97,11 +97,13 @@ def main():
     ...
     collection = create_collection()
     meshes = create_meshes()
+    restore_uv_layers(meshes, diagnostics)
+    restore_normals(meshes, diagnostics)
+    restore_color_attributes(meshes, diagnostics)
     objects = create_objects(meshes, collection, diagnostics)
     create_armatures(...)
     restore_hierarchy(...)
     restore_transforms(...)
-    restore_uvs(...)
     restore_materials(...)
     apply_weights(...)
     create_shape_keys(...)
@@ -123,6 +125,7 @@ if __name__ == "__main__":
 - 辺（孤立辺を含む）
 - 面（三角形、四角形、N-gon。頂点順序と向きを保持し、自動三角形分割しない）
 - 面ごとのスムーズフラグ
+- UV レイヤー、UV シーム、シャープエッジ、カスタム法線、カラー属性（Issue #8）
 - メッシュ名とオブジェクト名（`.001` などの接尾辞を含む）
 - 共有メッシュ参照
 
@@ -138,7 +141,7 @@ Issue #7 以降は EMPTY も生成し、Transform と親子関係を復元する
 
 ARMATURE、CAMERA、LIGHT、OTHER は、MESH または EMPTY と同じ階層にある場合だけ EMPTY で代替し、`OBJECT_SUBSTITUTED` を出力する。それ以外は生成せず、`OBJECT_NOT_RESTORED` を出力する。未対応の Transform や親子関係がある場合は `PARTIAL_SCENE_RECONSTRUCTION` などを出力する。IR の Transform 情報は変更しない。
 
-UV、マテリアル、カスタム法線、頂点カラー、シェイプキー、頂点グループ、モディファイア、アーマチュア、アニメーションが IR に存在する場合も、未復元として診断を出す。
+マテリアル、シェイプキー、頂点グループ、モディファイア、アーマチュア、アニメーションが IR に存在する場合も、未復元として診断を出す。UV、法線、カラー属性は Issue #8 で復元する。旧 IR で未抽出のまま残っている場合や、一部を復元できない場合だけ診断を出す。
 
 ## 既存シーン
 
@@ -216,6 +219,10 @@ tracemalloc のピークには、構文検証時のコンパイラ内部メモ�
 ## ライセンス
 
 MIT ライセンスは変換ツール本体にのみ適用する。生成された Python スクリプトに含まれるモデルデータには、元モデルの利用規約が引き続き適用される。この旨は生成スクリプトの冒頭にも記す。実際のモデルを再構築できる生成済みスクリプトはリポジトリへ含めない。
+
+## Issue #8 での拡張
+
+`restore_uv_layers`、`restore_normals`、`restore_color_attributes` を追加した。互換用の `restore_uvs` は `restore_uv_layers` を呼ぶ。詳細は [surface_attributes.md](surface_attributes.md) を参照する。
 
 ## Issue #7 での拡張
 

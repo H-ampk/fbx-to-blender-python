@@ -96,6 +96,15 @@ Issue #7 の再構築では、生成スクリプトが `bpy.context.view_layer.u
 
 UV は頂点単位ではなく、面コーナー（loop）単位で保持する。loop の順序は、`faces` の順に各面の頂点を走査した順とする。UV シームで同じ頂点が異なる UV を持っても情報を失わない。
 
+Issue #8 では次の省略可能なフィールドを追加した。スキーマバージョンは `1.0.0` のままで、追加フィールドがない既存 JSON も読み込める。
+
+- `NormalData.custom`: カスタム法線かどうか。`None` は未記録。
+- `NormalData.encoded_custom_normals`: Blender の `custom_normal` 属性（`INT16_2D`）の生値。
+- `ColorAttributeData.active` / `active_render`: アクティブカラー属性とレンダリング用カラー属性。
+- `MeshData.sharp_edges` / `seam_edges`: シャープエッジと明示的な UV シームの頂点ペア。
+
+`ColorAttributeData.colors` はリニア色空間の RGBA。詳細は [surface_attributes.md](surface_attributes.md) を参照する。
+
 ## ウェイト
 
 頂点グループは疎な配列で表す。`(vertex_index, weight)` の組だけを保持し、ゼロウェイトの頂点は省略してよい。抽出時にウェイトを正規化しない。1 を超える値も、元データとして保持できる。検証では負値や非有限値をエラー、1 超を警告とする。
@@ -155,7 +164,7 @@ NaN、Infinity、JSON にできない型は `SerializationError` で拒否する
 
 - カメラ、ライトの詳細パラメータ
 - マテリアルノードグラフの完全なスキーマ
-- カスタム分割法線の最終表現（現状は `NormalData.domain`）
+- UV のピン留め、`uv_layer_clone`、`uv_layer_stencil`
 - アニメーションのハンドル、コンストレイント、ドライバ
 - 画像バイナリの埋め込み形式
 - 抽出時の安定ソートが Blender の内部順とどこまで一致するか

@@ -163,20 +163,33 @@ class UVLayerData:
 
 @dataclass
 class NormalData:
-    """法線。domain は VERTEX / LOOP / FACE。"""
+    """法線。domain は VERTEX / LOOP / FACE。ベクトルはメッシュのローカル空間。
+
+    custom は明示的なカスタム法線かどうか。
+    True はカスタム法線、False は Blender が計算した法線のスナップショット、
+    None は区別が記録されていない旧 IR を表す。
+    encoded_custom_normals は Blender の custom_normal 属性（INT16_2D）の生値。
+    """
 
     domain: str
     vectors: list[Vec3] = field(default_factory=list)
+    custom: bool | None = None
+    encoded_custom_normals: list[tuple[int, int]] | None = None
 
 
 @dataclass
 class ColorAttributeData:
-    """頂点カラー。domain は POINT / CORNER。"""
+    """頂点カラー。domain は POINT / CORNER。
+
+    colors は Blender の `color` と同じリニア色空間の RGBA。
+    """
 
     name: str
     domain: str = "POINT"
     data_type: str = "FLOAT_COLOR"
     colors: list[Vec4] = field(default_factory=list)
+    active: bool = False
+    active_render: bool = False
 
 
 @dataclass
@@ -212,6 +225,10 @@ class MeshData:
     color_attributes: list[ColorAttributeData] = field(default_factory=list)
     shape_keys: list[ShapeKeyData] = field(default_factory=list)
     unsupported: dict[str, Any] = field(default_factory=dict)
+    # シャープエッジと明示的な UV シーム。辺の頂点ペアで保持する。
+    # None は記録されていない旧 IR を表す。
+    sharp_edges: list[tuple[int, int]] | None = None
+    seam_edges: list[tuple[int, int]] | None = None
 
 
 @dataclass

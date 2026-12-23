@@ -37,11 +37,13 @@ def test_mesh_extractor_keeps_vertex_edge_face_order() -> None:
     assert extracted.unsupported["uv_layers"]["present"] is False
 
 
-def test_mesh_extractor_records_unextracted_uv() -> None:
+def test_mesh_extractor_records_extracted_uv() -> None:
     mesh = FakeMesh("UVMesh", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [[0, 1, 2]], uv_layers=["UVMap"])
     extracted = MeshExtractor().extract(mesh, "mesh-0000")
-    assert extracted.uv_layers == []
+    assert [layer.name for layer in extracted.uv_layers] == ["UVMap"]
+    assert len(extracted.uv_layers[0].coordinates) == 3
     assert extracted.unsupported["uv_layers"]["present"] is True
+    assert extracted.unsupported["uv_layers"]["status"] == "EXTRACTED"
     assert extracted.unsupported["uv_layers"]["names"] == ["UVMap"]
 
 

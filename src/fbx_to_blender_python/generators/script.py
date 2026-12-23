@@ -7,6 +7,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from fbx_to_blender_python.generators.color_attribute import (
+    ColorAttributeCodeGenerator,
+    color_attribute_supported,
+)
 from fbx_to_blender_python.generators.helpers import (
     INDENT,
     GenerationError,
@@ -25,6 +29,9 @@ from fbx_to_blender_python.generators.hierarchy import (
     plan_objects,
 )
 from fbx_to_blender_python.generators.mesh import MeshCodeGenerator, mesh_function_name
+from fbx_to_blender_python.generators.normal import NormalCodeGenerator
+from fbx_to_blender_python.generators.surface import SURFACE_RUNTIME
+from fbx_to_blender_python.generators.uv import UVCodeGenerator
 from fbx_to_blender_python.generators.object import OBJECT_RUNTIME, ObjectCodeGenerator, is_mesh_object
 from fbx_to_blender_python.generators.transform import (
     SUPPORTED_ROTATION_MODES,
@@ -33,7 +40,7 @@ from fbx_to_blender_python.generators.transform import (
 )
 from fbx_to_blender_python.schema import IDENTITY_MATRIX_4X4, MeshData, ObjectData, SceneData, TransformData
 from fbx_to_blender_python.serialization import SerializationError, scene_from_json
-from fbx_to_blender_python.validator import validate_scene
+from fbx_to_blender_python.validator import MAX_UV_LAYERS, validate_scene
 
 DEFAULT_COLLECTION_NAME = "ReconstructedModel"
 _TRANSFORM_EPSILON = 1e-6
@@ -92,19 +99,107 @@ def _unsupported_present(unsupported: dict, key: str) -> bool:
     return bool(payload)
 
 
+def _not_extracted(unsupported: dict, key: str) -> bool:
+    """旧 IR などで未抽出のまま残っている情報が存在するか。"""
+    payload = unsupported.get(key)
+    if isinstance(payload, dict):
+        return bool(payload.get("present")) and payload.get("status") != "EXTRACTED"
+    return bool(payload)
+
+
 def _mesh_deferred(mesh: MeshData) -> list[str]:
     deferred: list[str] = []
-    if mesh.uv_layers or _unsupported_present(mesh.unsupported, "uv_layers"):
+    if _not_extracted(mesh.unsupported, "uv_layers"):
         deferred.append("UV")
     if mesh.material_indices or _unsupported_present(mesh.unsupported, "materials"):
         deferred.append("マテリアル")
-    if mesh.normals is not None or _unsupported_present(mesh.unsupported, "custom_normals"):
+    if _not_extracted(mesh.unsupported, "custom_normals"):
         deferred.append("カスタム法線")
-    if mesh.color_attributes or _unsupported_present(mesh.unsupported, "color_attributes"):
+    if _not_extracted(mesh.unsupported, "color_attributes"):
         deferred.append("頂点カラー")
     if mesh.shape_keys or _unsupported_present(mesh.unsupported, "shape_keys"):
         deferred.append("シェイプキー")
     return deferred
+
+
+def _surface_diagnostics(mesh: MeshData) -> tuple[list[ScriptDiagnostic], bool]:
+    """表面情報のうち、部分的にしか復元できないものを診断する。"""
+    diagnostics: list[ScriptDiagnostic] = []
+    partial = False
+    if len(mesh.uv_layers) > MAX_UV_LAYERS:
+        partial = True
+        diagnostics.append(
+            ScriptDiagnostic(
+                "WARNING",
+                "UV_LAYER_NOT_RESTORED",
+                f"メッシュ {mesh.name!r} の UV レイヤーは {len(mesh.uv_layers)} 件あり、"
+                f"Blender の上限 {MAX_UV_LAYERS} 件を超える分は復元できません。",
+                mesh.mesh_id,
+            )
+        )
+    normals = mesh.normals
+    if normals is not None:
+        if normals.custom is None:
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "INFO",
+                    "NORMALS_CUSTOM_FLAG_UNKNOWN",
+                    f"メッシュ {mesh.name!r} の法線はカスタム法線かどうか記録されていないため、"
+                    "Blender が計算する法線を使います。カスタム法線としては設定しません。",
+                    mesh.mesh_id,
+                )
+            )
+        elif normals.custom is True:
+            if normals.domain not in {"VERTEX", "LOOP", "FACE"}:
+                partial = True
+                diagnostics.append(
+                    ScriptDiagnostic(
+                        "WARNING",
+                        "CUSTOM_NORMALS_NOT_RESTORED",
+                        f"メッシュ {mesh.name!r} のカスタム法線 domain {normals.domain} は未対応です。",
+                        mesh.mesh_id,
+                    )
+                )
+            elif normals.encoded_custom_normals is not None and mesh.sharp_edges is None:
+                partial = True
+                diagnostics.append(
+                    ScriptDiagnostic(
+                        "WARNING",
+                        "CUSTOM_NORMALS_SHARP_EDGES_UNKNOWN",
+                        f"メッシュ {mesh.name!r} のシャープエッジが記録されていないため、"
+                        "カスタム法線の内部表現が正しく復号されない場合があります。",
+                        mesh.mesh_id,
+                    )
+                )
+            elif normals.encoded_custom_normals is None:
+                diagnostics.append(
+                    ScriptDiagnostic(
+                        "INFO",
+                        "CUSTOM_NORMALS_REENCODED",
+                        f"メッシュ {mesh.name!r} のカスタム法線はベクトルから再符号化します。"
+                        "Blender 内部の INT16_2D 表現により小さな誤差が生じる場合があります。",
+                        mesh.mesh_id,
+                    )
+                )
+    for attribute in mesh.color_attributes:
+        if color_attribute_supported(attribute):
+            continue
+        partial = True
+        if attribute.data_type not in {"FLOAT_COLOR", "BYTE_COLOR"}:
+            code = "UNSUPPORTED_COLOR_TYPE"
+            detail = f"データ型 {attribute.data_type}"
+        else:
+            code = "UNSUPPORTED_COLOR_DOMAIN"
+            detail = f"ドメイン {attribute.domain}"
+        diagnostics.append(
+            ScriptDiagnostic(
+                "WARNING",
+                code,
+                f"メッシュ {mesh.name!r} のカラー属性 {attribute.name!r} の{detail}は未対応のため復元しません。",
+                mesh.mesh_id,
+            )
+        )
+    return diagnostics, partial
 
 
 def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
@@ -176,16 +271,32 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
                     obj.object_id,
                 )
             )
+    surface: list[ScriptDiagnostic] = []
+    for mesh in scene.meshes:
+        items, mesh_partial = _surface_diagnostics(mesh)
+        surface.extend(items)
+        partial = partial or mesh_partial
+        for key in ("uv_layers", "custom_normals", "color_attributes"):
+            if _not_extracted(mesh.unsupported, key):
+                partial = True
+    for item in scene.diagnostics:
+        if item.code in {"UV_PIN_NOT_EXTRACTED", "CUSTOM_NORMAL_ENCODING_UNAVAILABLE"}:
+            partial = partial or item.code == "UV_PIN_NOT_EXTRACTED"
+            target = item.context.get("mesh_id")
+            surface.append(
+                ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None)
+            )
     if partial:
         diagnostics.insert(
             0,
             ScriptDiagnostic(
                 "WARNING",
                 "PARTIAL_SCENE_RECONSTRUCTION",
-                "未対応オブジェクト、代替オブジェクト、または未対応の Transform / 親子関係があるため、"
-                "この結果は完全なシーン再現ではありません。",
+                "未対応オブジェクト、代替オブジェクト、未対応の Transform / 親子関係、"
+                "または復元できない表面情報があるため、この結果は完全なシーン再現ではありません。",
             ),
         )
+    diagnostics.extend(surface)
 
     for mesh in scene.meshes:
         deferred = _mesh_deferred(mesh)
@@ -307,11 +418,6 @@ def _create_object(objects, meshes, collection, diagnostics, *, object_id, name,
 
 
 _EXTENSIONS = '''
-def restore_uvs(meshes, diagnostics):
-    """UV 復元の拡張ポイント。現在は何もしない。"""
-    return None
-
-
 def restore_materials(meshes, objects, diagnostics):
     """マテリアル復元の拡張ポイント。現在は何もしない。"""
     return None
@@ -351,6 +457,9 @@ class PythonScriptGenerator:
         object_generator: ObjectCodeGenerator | None = None,
         hierarchy_generator: HierarchyCodeGenerator | None = None,
         transform_generator: TransformCodeGenerator | None = None,
+        uv_generator: UVCodeGenerator | None = None,
+        normal_generator: NormalCodeGenerator | None = None,
+        color_generator: ColorAttributeCodeGenerator | None = None,
     ) -> None:
         if not isinstance(collection_name, str) or not collection_name:
             raise GenerationError("コレクション名は空でない文字列である必要があります。", code="INVALID_STRING")
@@ -359,6 +468,9 @@ class PythonScriptGenerator:
         self.object_generator = object_generator or ObjectCodeGenerator()
         self.hierarchy_generator = hierarchy_generator or HierarchyCodeGenerator()
         self.transform_generator = transform_generator or TransformCodeGenerator()
+        self.uv_generator = uv_generator or UVCodeGenerator()
+        self.normal_generator = normal_generator or NormalCodeGenerator()
+        self.color_generator = color_generator or ColorAttributeCodeGenerator()
 
     def generate(self, scene: SceneData) -> str:
         """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
@@ -433,6 +545,7 @@ class PythonScriptGenerator:
         parts.append(OBJECT_RUNTIME.lstrip("\n"))
         parts.append(HIERARCHY_RUNTIME.lstrip("\n"))
         parts.append(TRANSFORM_RUNTIME.lstrip("\n"))
+        parts.append(SURFACE_RUNTIME.lstrip("\n"))
 
         for index, mesh in enumerate(scene.meshes):
             parts.append(
@@ -451,6 +564,10 @@ class PythonScriptGenerator:
             create_meshes.append(f"{INDENT}{mesh_function_name(index)}(meshes)")
         create_meshes.append(f"{INDENT}return meshes")
         parts.append("\n".join(create_meshes) + "\n")
+
+        parts.append(self.uv_generator.generate(scene))
+        parts.append(self.normal_generator.generate(scene))
+        parts.append(self.color_generator.generate(scene))
 
         create_objects = [
             "def create_objects(meshes, collection=None, diagnostics=None):",
@@ -490,6 +607,13 @@ class PythonScriptGenerator:
             f"{INDENT}diagnostics = [dict(item) for item in STATIC_DIAGNOSTICS]\n"
             f"{INDENT}collection = create_collection()\n"
             f"{INDENT}meshes = create_meshes()\n"
+            "\n"
+            f"{INDENT}# 表面情報はメッシュデータブロック単位で復元する。\n"
+            f"{INDENT}# カスタム法線はスムーズフラグとシャープエッジの後に設定する。\n"
+            f"{INDENT}restore_uv_layers(meshes, diagnostics)\n"
+            f"{INDENT}restore_normals(meshes, diagnostics)\n"
+            f"{INDENT}restore_color_attributes(meshes, diagnostics)\n"
+            "\n"
             f"{INDENT}objects = create_objects(meshes, collection, diagnostics)\n"
             "\n"
             f"{INDENT}# アーマチュア生成の拡張ポイント。親子関係の設定より前に置く。\n"
@@ -498,7 +622,6 @@ class PythonScriptGenerator:
             f"{INDENT}restore_hierarchy(objects, diagnostics)\n"
             f"{INDENT}restore_transforms(objects, diagnostics)\n"
             f"{INDENT}# 後続 Issue の拡張ポイント。\n"
-            f"{INDENT}restore_uvs(meshes, diagnostics)\n"
             f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
             f"{INDENT}apply_weights(objects, diagnostics)\n"
             f"{INDENT}create_shape_keys(meshes, diagnostics)\n"
@@ -530,7 +653,8 @@ class PythonScriptGenerator:
             "このスクリプトに含まれるモデルデータには、元モデルの利用規約が引き続き適用される。",
             "変換ツール本体の MIT ライセンスは、このモデルデータには適用されない。",
             "",
-            "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、MESH / EMPTY オブジェクト、",
+            "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、UV レイヤー、UV シーム、",
+            "シャープエッジ、カスタム法線、カラー属性、MESH / EMPTY オブジェクト、",
             "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係。",
         ]
         if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):

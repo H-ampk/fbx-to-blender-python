@@ -214,10 +214,11 @@ def test_direct_smooth_and_unsupported(blender_executable, tmp_path: Path) -> No
     _compare_extracted(snapshot, scene)
     types = {obj.object_type for obj in scene.objects}
     assert {"MESH", "ARMATURE", "CAMERA", "LIGHT"} <= types
-    assert scene.meshes[0].uv_layers == []
+    assert scene.meshes[0].uv_layers
     assert scene.meshes[0].unsupported["uv_layers"]["present"] is True
+    assert scene.meshes[0].unsupported["uv_layers"]["status"] == "EXTRACTED"
     codes = {item.code for item in scene.diagnostics}
-    assert "UV_NOT_EXTRACTED" in codes
+    assert "UV_NOT_EXTRACTED" not in codes
     assert "ARMATURE_DETAILS_NOT_EXTRACTED" in codes
     assert "MODIFIERS_NOT_APPLIED" in codes
     armature = next(obj for obj in scene.objects if obj.object_type == "ARMATURE")

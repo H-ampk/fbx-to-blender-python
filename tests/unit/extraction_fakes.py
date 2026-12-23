@@ -34,6 +34,28 @@ def translation_matrix(x: float, y: float, z: float) -> FakeMatrix:
     )
 
 
+class FakeUVLayers(list):
+    def __init__(self, layers) -> None:
+        super().__init__(layers)
+        self.active_index = 0 if layers else -1
+        self.active_render_index = 0 if layers else -1
+
+
+class FakeColorAttributes(list):
+    def __init__(self) -> None:
+        super().__init__()
+        self.active_color_index = -1
+        self.render_color_index = -1
+
+
+class FakeAttributes(list):
+    def get(self, name: str):
+        for item in self:
+            if getattr(item, "name", None) == name:
+                return item
+        return None
+
+
 class FakeMesh:
     def __init__(
         self,
@@ -48,18 +70,35 @@ class FakeMesh:
     ) -> None:
         self.name = name
         self.vertices = [SimpleNamespace(co=coords) for coords in vertices]
-        self.edges = [SimpleNamespace(vertices=edge) for edge in edges]
+        self.edges = [SimpleNamespace(vertices=edge, use_seam=False, use_edge_sharp=False) for edge in edges]
         flags = smooth if smooth is not None else [False] * len(faces)
-        self.polygons = [
-            SimpleNamespace(vertices=face, use_smooth=flags[index])
-            for index, face in enumerate(faces)
-        ]
-        self.uv_layers = [SimpleNamespace(name=item) for item in (uv_layers or [])]
-        self.color_attributes = []
+        self.polygons = []
+        self.loops = []
+        for index, face in enumerate(faces):
+            self.polygons.append(
+                SimpleNamespace(
+                    vertices=face,
+                    use_smooth=flags[index],
+                    loop_start=len(self.loops),
+                    loop_total=len(face),
+                )
+            )
+            self.loops.extend(SimpleNamespace(vertex_index=vertex, normal=(0.0, 0.0, 1.0)) for vertex in face)
+        self.corner_normals = [SimpleNamespace(vector=(0.0, 0.0, 1.0)) for _ in self.loops]
+        self.uv_layers = FakeUVLayers(
+            [
+                SimpleNamespace(
+                    name=item,
+                    data=[SimpleNamespace(uv=(0.0, 0.0), pin_uv=False) for _ in self.loops],
+                )
+                for item in (uv_layers or [])
+            ]
+        )
+        self.color_attributes = FakeColorAttributes()
         self.shape_keys = None
         self.materials = []
         self.has_custom_normals = False
-        self.attributes = []
+        self.attributes = FakeAttributes()
         self._pointer = pointer if pointer is not None else id(self)
 
     def as_pointer(self) -> int:

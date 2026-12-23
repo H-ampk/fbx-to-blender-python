@@ -98,8 +98,8 @@ class SceneExtractor:
             diagnostic(
                 "WARNING",
                 "DEFERRED_FEATURES_NOT_EXTRACTED",
-                "UV、マテリアル、テクスチャ、アーマチュア詳細、ウェイト、シェイプキー、"
-                "カスタム法線、アニメーション、カメラ・ライト詳細は今回の抽出対象外です。",
+                "マテリアル、テクスチャ、アーマチュア詳細、ウェイト、シェイプキー、"
+                "アニメーション、カメラ・ライト詳細は今回の抽出対象外です。",
                 features=list(DEFERRED_FEATURES),
             )
         )
@@ -135,6 +135,8 @@ class SceneExtractor:
 
     def _extract_mesh(self, mesh: Any, mesh_id: str, context: ExtractContext) -> MeshData:
         mesh_data = self._mesh_extractor.extract(mesh, mesh_id)
+        for item in getattr(self._mesh_extractor, "diagnostics", []):
+            context.add_diagnostic(item)
         unsupported = mesh_data.unsupported
         for feature, code, message in (
             ("uv_layers", "UV_NOT_EXTRACTED", f"メッシュ {mesh_data.name} の UV は未抽出です。"),
@@ -144,7 +146,7 @@ class SceneExtractor:
             ("custom_normals", "CUSTOM_NORMALS_NOT_EXTRACTED", f"メッシュ {mesh_data.name} のカスタム法線は未抽出です。"),
         ):
             payload = unsupported.get(feature, {})
-            if isinstance(payload, dict) and payload.get("present"):
+            if isinstance(payload, dict) and payload.get("present") and payload.get("status") != "EXTRACTED":
                 context.add_diagnostic(
                     diagnostic(
                         "WARNING",
