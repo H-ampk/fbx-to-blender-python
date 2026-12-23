@@ -82,6 +82,8 @@ Blender と同様に、オブジェクトとメッシュ実体を分離する。
 
 TRS と行列が矛盾する場合、検証は警告または後続の比較 Issue で扱い、IR 自体は両方を保持したまま自動修正しない。
 
+Issue #7 の再構築では、生成スクリプトが `bpy.context.view_layer.update()` の後に行列を比較し、差異があれば `TRANSFORM_MATRIX_MISMATCH` を出す。親子関係の形式、delta Transform、ドライバ、EMPTY の表示情報は `ObjectData.unsupported` に記録する。詳細は [transform_reconstruction.md](transform_reconstruction.md) を参照する。
+
 ## オブジェクト
 
 `ObjectData` の分類は `MESH`、`ARMATURE`、`EMPTY`、`CAMERA`、`LIGHT`、`OTHER` とする。未対応タイプは `object_type="OTHER"` とし、Blender 上の元タイプ名を `original_type` に残す。検証時は警告を出す。

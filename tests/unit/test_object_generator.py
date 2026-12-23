@@ -102,7 +102,7 @@ def test_special_character_names_are_escaped(name: str) -> None:
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in node.names
     ]
-    assert imports == ["bpy"]
+    assert imports == ["bpy", "Matrix"]
     source.encode("utf-8")
     _, fake = run_generated(source)
     assert _objects_by_id(fake)["object-0000"].name == name
@@ -159,8 +159,9 @@ def test_non_mesh_objects_are_reported(capsys) -> None:
     )
     _, fake = _rebuild(scene)
     captured = capsys.readouterr()
-    assert [obj.name for obj in fake.data.objects] == ["Body"]
-    assert captured.out.count("OBJECT_NOT_RESTORED") == 4
+    # EMPTY は生成する。階層に関係しない未対応オブジェクトは生成しない。
+    assert [obj.name for obj in fake.data.objects] == ["Empty", "Body"]
+    assert captured.out.count("OBJECT_NOT_RESTORED") == 3
 
 
 def test_mesh_object_without_reference_is_rejected() -> None:
@@ -173,10 +174,11 @@ def test_mesh_object_without_reference_is_rejected() -> None:
     assert info.value.code == "VALIDATION_FAILED"
 
 
-def test_objects_keep_default_transform() -> None:
+def test_objects_restore_transform_without_baking_vertices() -> None:
     mesh = triangle_mesh()
     obj = mesh_object(index=3, name="Body", mesh_id=mesh.mesh_id)
     _, fake = _rebuild(SceneData(objects=[obj], meshes=[mesh]))
     rebuilt = _objects_by_id(fake)["object-0003"]
-    assert rebuilt.location == (0.0, 0.0, 0.0)
+    assert tuple(rebuilt.location) == (3.0, 0.0, 0.0)
     assert rebuilt.parent is None
+    assert rebuilt.data.vertices == [tuple(vertex) for vertex in mesh.vertices]

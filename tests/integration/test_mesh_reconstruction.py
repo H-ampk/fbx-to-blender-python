@@ -138,12 +138,14 @@ def compare_reconstruction(scene, report: dict) -> dict:
 
     assert len(report["collections"]) == 1
     assert len(rebuilt_meshes) == len(scene.meshes)
-    assert len(rebuilt_objects) == len(mesh_objects)
-    assert set(rebuilt_objects) == {obj.object_id for obj in mesh_objects}
+    rebuilt_mesh_ids = {item["object_id"] for item in report["objects"] if item["type"] == "MESH"}
+    assert rebuilt_mesh_ids == {obj.object_id for obj in mesh_objects}
+    # MESH 以外に生成されるのは EMPTY だけ。
+    assert all(item["type"] in {"MESH", "EMPTY"} for item in report["objects"])
 
     summary = {
         "mesh_count": len(rebuilt_meshes),
-        "object_count": len(rebuilt_objects),
+        "object_count": len(rebuilt_mesh_ids),
         "edge_order_preserved": True,
         "edge_topology_preserved": True,
         "max_vertex_error": 0.0,
@@ -185,9 +187,16 @@ def compare_reconstruction(scene, report: dict) -> dict:
         group = rebuilt["mesh_group"]
         assert sharing.setdefault(obj.data_id, group) == group
         assert groups.setdefault(group, obj.data_id) == obj.data_id
-        assert rebuilt["parent_name"] is None
-        assert rebuilt["location"] == [0.0, 0.0, 0.0]
-        assert rebuilt["scale"] == [1.0, 1.0, 1.0]
+        # Issue #7 以降は Transform と親子関係も復元する。
+        if obj.parent_id is None:
+            assert rebuilt["parent_id"] is None
+        else:
+            assert rebuilt["parent_id"] == obj.parent_id
+            assert rebuilt["parent_name"] == rebuilt_objects[obj.parent_id]["name"]
+        for expected, actual in zip(obj.transform.location, rebuilt["location"]):
+            assert abs(float(expected) - float(actual)) <= TOLERANCE
+        for expected, actual in zip(obj.transform.scale, rebuilt["scale"]):
+            assert abs(float(expected) - float(actual)) <= TOLERANCE
     return summary
 
 
@@ -282,7 +291,9 @@ def test_fbx_structure_is_reconstructed(blender_executable, tmp_path: Path, kind
     if kind == "suffix":
         assert report["objects"][0]["name"] == "Cube.001"
     if kind in {"parent", "transforms"}:
-        assert "PARTIAL_SCENE_RECONSTRUCTION" in stdout
+        assert "PARTIAL_SCENE_RECONSTRUCTION" not in stdout
+        assert "TRANSFORM_NOT_RESTORED" not in stdout
+        assert "TRANSFORM_MATRIX_MISMATCH" not in stdout
     print(f"RECONSTRUCTION fbx-{kind} {json.dumps(summary)}")
 
 

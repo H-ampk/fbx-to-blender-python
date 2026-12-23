@@ -33,7 +33,7 @@ FBX
 | `src/fbx_to_blender_python/schema.py` | 中間データ構造 |
 | `src/fbx_to_blender_python/serialization.py` | 中間データの辞書 / JSON 変換 |
 | `src/fbx_to_blender_python/extractors/` | メッシュ、オブジェクト、Transform の抽出。マテリアル、テクスチャ、アーマチュア詳細、ウェイト、シェイプキーは後続 Issue |
-| `src/fbx_to_blender_python/generators/` | メッシュとオブジェクトの再構築コード、最終スクリプトの生成。詳細は [code_generation.md](code_generation.md) |
+| `src/fbx_to_blender_python/generators/` | メッシュ、オブジェクト、Transform、親子関係の再構築コード、最終スクリプトの生成。詳細は [code_generation.md](code_generation.md)、[transform_reconstruction.md](transform_reconstruction.md) |
 | `src/fbx_to_blender_python/validator.py` | 中間データの参照整合性検証。モデル比較は Issue M |
 | `tests/unit/` | Blender 非依存の単体テスト |
 | `tests/integration/` | Blender 上の統合テスト |

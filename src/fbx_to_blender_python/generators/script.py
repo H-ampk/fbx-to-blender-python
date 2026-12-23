@@ -13,8 +13,23 @@ from fbx_to_blender_python.generators.helpers import (
     py_str,
     validate_python_source,
 )
+from fbx_to_blender_python.generators.hierarchy import (
+    HIERARCHY_RUNTIME,
+    SKIPPED,
+    SUBSTITUTE,
+    SUPPORTED_PARENT_TYPES,
+    HierarchyCodeGenerator,
+    ObjectPlan,
+    parent_type_info,
+    plan_objects,
+)
 from fbx_to_blender_python.generators.mesh import MeshCodeGenerator, mesh_function_name
-from fbx_to_blender_python.generators.object import ObjectCodeGenerator, is_mesh_object
+from fbx_to_blender_python.generators.object import OBJECT_RUNTIME, ObjectCodeGenerator, is_mesh_object
+from fbx_to_blender_python.generators.transform import (
+    SUPPORTED_ROTATION_MODES,
+    TRANSFORM_RUNTIME,
+    TransformCodeGenerator,
+)
 from fbx_to_blender_python.schema import IDENTITY_MATRIX_4X4, MeshData, ObjectData, SceneData, TransformData
 from fbx_to_blender_python.serialization import SerializationError, scene_from_json
 from fbx_to_blender_python.validator import validate_scene
@@ -94,35 +109,68 @@ def _mesh_deferred(mesh: MeshData) -> list[str]:
 def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
     """未復元の情報を診断として列挙する。IR は読み取るだけ。"""
     diagnostics: list[ScriptDiagnostic] = []
-    mesh_objects = [obj for obj in scene.objects if is_mesh_object(obj)]
+    plans = plan_objects(scene)
+    generated_objects = [obj for obj in scene.objects if plans[obj.object_id].generated]
+    partial = False
 
-    transformed = [obj for obj in mesh_objects if not transform_is_default(obj.transform)]
-    for obj in transformed:
-        diagnostics.append(
-            ScriptDiagnostic(
-                "WARNING",
-                "TRANSFORM_NOT_RESTORED",
-                f"オブジェクト {obj.name!r} の Transform は未復元です。初期状態で生成します。",
-                obj.object_id,
+    for obj in scene.objects:
+        plan = plans[obj.object_id]
+        if plan.action == SKIPPED:
+            partial = True
+            continue
+        if plan.action == SUBSTITUTE:
+            partial = True
+        if obj.transform.rotation_mode not in SUPPORTED_ROTATION_MODES:
+            # 実行時にも restore_transforms が同じ診断を出すため、ここでは部分復元として扱う。
+            partial = True
+        if _unsupported_present(obj.unsupported, "delta_transform"):
+            partial = True
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "TRANSFORM_NOT_RESTORED",
+                    f"オブジェクト {obj.name!r} の delta_location / delta_rotation / delta_scale は未復元です。"
+                    "location、回転、scale、matrix_parent_inverse は復元します。",
+                    obj.object_id,
+                )
             )
-        )
-    parented = [obj for obj in scene.objects if obj.parent_id is not None]
-    for obj in parented:
-        diagnostics.append(
-            ScriptDiagnostic(
-                "WARNING",
-                "PARENT_NOT_RESTORED",
-                f"オブジェクト {obj.name!r} の親子関係は未復元です。",
-                obj.object_id,
+        if obj.parent_id is None:
+            continue
+        parent_plan = plans[obj.parent_id]
+        if not parent_plan.generated:
+            # 実行時に restore_hierarchy が PARENT_NOT_RESTORED を出す。
+            partial = True
+        elif parent_plan.action == SUBSTITUTE:
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "PARENT_SUBSTITUTED",
+                    f"オブジェクト {obj.name!r} の親 {obj.parent_id} は元のタイプ {parent_plan.original_type} を"
+                    f"EMPTY で代替しています。理由: {parent_plan.reason}",
+                    obj.object_id,
+                )
             )
-        )
-    if transformed or parented:
+        parent_type, parent_bone = parent_type_info(obj)
+        if parent_type not in SUPPORTED_PARENT_TYPES:
+            partial = True
+            bone = f"（ボーン {parent_bone!r}）" if parent_bone else ""
+            diagnostics.append(
+                ScriptDiagnostic(
+                    "WARNING",
+                    "UNSUPPORTED_PARENT_TYPE",
+                    f"オブジェクト {obj.name!r} の親子関係形式 {parent_type}{bone} は未対応です。"
+                    "通常のオブジェクト親子関係としてのみ復元します。",
+                    obj.object_id,
+                )
+            )
+    if partial:
         diagnostics.insert(
             0,
             ScriptDiagnostic(
                 "WARNING",
                 "PARTIAL_SCENE_RECONSTRUCTION",
-                "Transform または親子関係が未復元のため、この結果は完全なシーン再現ではありません。",
+                "未対応オブジェクト、代替オブジェクト、または未対応の Transform / 親子関係があるため、"
+                "この結果は完全なシーン再現ではありません。",
             ),
         )
 
@@ -137,7 +185,7 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
                     mesh.mesh_id,
                 )
             )
-    for obj in mesh_objects:
+    for obj in generated_objects:
         deferred = []
         if obj.material_slots or _unsupported_present(obj.unsupported, "materials"):
             deferred.append("マテリアルスロット")
@@ -147,6 +195,10 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
             deferred.append("モディファイア")
         if _unsupported_present(obj.unsupported, "animation"):
             deferred.append("アニメーション")
+        if _unsupported_present(obj.unsupported, "constraints"):
+            deferred.append("コンストレイント")
+        if _unsupported_present(obj.unsupported, "drivers"):
+            deferred.append("ドライバ")
         if deferred:
             diagnostics.append(
                 ScriptDiagnostic(
@@ -242,16 +294,6 @@ def _create_object(objects, meshes, collection, diagnostics, *, object_id, name,
 
 
 _EXTENSIONS = '''
-def restore_transforms(objects, diagnostics):
-    """Issue #7 で Transform を復元する拡張ポイント。現在は何もしない。"""
-    return None
-
-
-def restore_hierarchy(objects, diagnostics):
-    """Issue #7 で親子関係を復元する拡張ポイント。現在は何もしない。"""
-    return None
-
-
 def restore_uvs(meshes, diagnostics):
     """UV 復元の拡張ポイント。現在は何もしない。"""
     return None
@@ -294,12 +336,16 @@ class PythonScriptGenerator:
         collection_name: str = DEFAULT_COLLECTION_NAME,
         mesh_generator: MeshCodeGenerator | None = None,
         object_generator: ObjectCodeGenerator | None = None,
+        hierarchy_generator: HierarchyCodeGenerator | None = None,
+        transform_generator: TransformCodeGenerator | None = None,
     ) -> None:
         if not isinstance(collection_name, str) or not collection_name:
             raise GenerationError("コレクション名は空でない文字列である必要があります。", code="INVALID_STRING")
         self.collection_name = collection_name
         self.mesh_generator = mesh_generator or MeshCodeGenerator()
         self.object_generator = object_generator or ObjectCodeGenerator()
+        self.hierarchy_generator = hierarchy_generator or HierarchyCodeGenerator()
+        self.transform_generator = transform_generator or TransformCodeGenerator()
 
     def generate(self, scene: SceneData) -> str:
         """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
@@ -347,6 +393,7 @@ class PythonScriptGenerator:
             )
 
     def _assemble(self, scene: SceneData) -> str:
+        plans: dict[str, ObjectPlan] = plan_objects(scene)
         diagnostics = collect_diagnostics(scene)
         referenced = {obj.data_id for obj in scene.objects if is_mesh_object(obj)}
         mesh_ids = {mesh.mesh_id for mesh in scene.meshes}
@@ -358,7 +405,7 @@ class PythonScriptGenerator:
                 )
 
         parts: list[str] = [self._header(diagnostics)]
-        parts.append("import bpy\n")
+        parts.append("import bpy\nfrom mathutils import Matrix\n")
         parts.append(f"COLLECTION_NAME = {py_str(self.collection_name)}\n")
 
         diag_lines = ["STATIC_DIAGNOSTICS = ["]
@@ -370,6 +417,9 @@ class PythonScriptGenerator:
         parts.append("\n".join(diag_lines) + "\n")
 
         parts.append(_RUNTIME.lstrip("\n"))
+        parts.append(OBJECT_RUNTIME.lstrip("\n"))
+        parts.append(HIERARCHY_RUNTIME.lstrip("\n"))
+        parts.append(TRANSFORM_RUNTIME.lstrip("\n"))
 
         for index, mesh in enumerate(scene.meshes):
             parts.append(
@@ -397,7 +447,13 @@ class PythonScriptGenerator:
             f"{INDENT}{INDENT}diagnostics = []",
             f"{INDENT}objects = {{}}",
         ]
-        object_blocks = [self.object_generator.generate(obj) for obj in scene.objects]
+        object_blocks = []
+        for obj in scene.objects:
+            plan = plans[obj.object_id]
+            if plan.action == SUBSTITUTE:
+                object_blocks.append(self.object_generator.generate(obj, substitute=True, reason=plan.reason))
+            else:
+                object_blocks.append(self.object_generator.generate(obj))
         objects_text = "\n".join(create_objects) + "\n"
         if object_blocks:
             objects_text += "\n".join(block.rstrip("\n") for block in object_blocks) + "\n"
@@ -412,6 +468,9 @@ class PythonScriptGenerator:
             f"{INDENT}collection['fbx_to_blender_collection'] = True\n"
             f"{INDENT}return collection\n"
         )
+        parts.append(self.hierarchy_generator.generate(scene, plans))
+        parts.append(self.transform_generator.generate(scene, plans))
+        parts.append(self.transform_generator.generate_verification(scene, plans))
         parts.append(_EXTENSIONS.lstrip("\n"))
         parts.append(
             "def main():\n"
@@ -420,14 +479,19 @@ class PythonScriptGenerator:
             f"{INDENT}meshes = create_meshes()\n"
             f"{INDENT}objects = create_objects(meshes, collection, diagnostics)\n"
             "\n"
-            f"{INDENT}# 後続 Issue の拡張ポイント。\n"
+            f"{INDENT}# アーマチュア生成の拡張ポイント。親子関係の設定より前に置く。\n"
             f"{INDENT}create_armatures(objects, collection, diagnostics)\n"
-            f"{INDENT}restore_transforms(objects, diagnostics)\n"
+            f"{INDENT}# 親子関係 -> matrix_parent_inverse -> ローカル Transform の順に復元する。\n"
             f"{INDENT}restore_hierarchy(objects, diagnostics)\n"
+            f"{INDENT}restore_transforms(objects, diagnostics)\n"
+            f"{INDENT}# 後続 Issue の拡張ポイント。\n"
             f"{INDENT}restore_uvs(meshes, diagnostics)\n"
             f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
             f"{INDENT}apply_weights(objects, diagnostics)\n"
             f"{INDENT}create_shape_keys(meshes, diagnostics)\n"
+            "\n"
+            f"{INDENT}bpy.context.view_layer.update()\n"
+            f"{INDENT}verify_transforms(objects, diagnostics)\n"
             "\n"
             f"{INDENT}report_diagnostics(diagnostics)\n"
             f"{INDENT}print(\n"
@@ -444,7 +508,7 @@ class PythonScriptGenerator:
             "# -*- coding: utf-8 -*-",
             '"""Blender メッシュ再構築スクリプト。',
             "",
-            "このスクリプトは bpy だけを使い、Blender 内で単独実行できる。",
+            "このスクリプトは bpy と mathutils だけを使い、Blender 内で単独実行できる。",
             "元の FBX ファイル、IR JSON、変換ツールは必要ない。",
             "",
             "既存のオブジェクト、マテリアル、ユーザー設定は削除・変更しない。",
@@ -453,21 +517,15 @@ class PythonScriptGenerator:
             "このスクリプトに含まれるモデルデータには、元モデルの利用規約が引き続き適用される。",
             "変換ツール本体の MIT ライセンスは、このモデルデータには適用されない。",
             "",
-            "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、MESH オブジェクト。",
+            "復元範囲: メッシュ形状（頂点、辺、面）、スムーズシェーディング、MESH / EMPTY オブジェクト、",
+            "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係。",
         ]
         if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):
             lines.extend(
                 [
                     "",
-                    "注意: Transform または親子関係は未復元です。",
-                    "オブジェクトは初期 Transform で生成されるため、完全なシーン再現ではありません。",
-                ]
-            )
-        else:
-            lines.extend(
-                [
-                    "",
-                    "注意: Transform と親子関係はこのスクリプトでは復元しません。",
+                    "注意: 未対応オブジェクト、代替オブジェクト、または未対応の Transform / 親子関係があります。",
+                    "詳細は診断情報を確認してください。完全なシーン再現ではありません。",
                 ]
             )
         lines.append('"""')

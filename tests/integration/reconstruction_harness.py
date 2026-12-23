@@ -117,6 +117,10 @@ def _mesh_snapshot(mesh) -> dict:
     }
 
 
+def _matrix(matrix) -> list[list[float]]:
+    return [[float(matrix[row][col]) for col in range(4)] for row in range(4)]
+
+
 def snapshot() -> dict:
     bpy.context.view_layer.update()
     generated_collections = [
@@ -140,9 +144,31 @@ def snapshot() -> dict:
                     "name": obj.name,
                     "type": obj.type,
                     "parent_name": obj.parent.name if obj.parent is not None else None,
+                    "parent_id": obj.parent.get("fbx_to_blender_object_id") if obj.parent is not None else None,
+                    "parent_type": str(obj.parent_type),
+                    "substituted_from": obj.get("fbx_to_blender_substituted_from"),
                     "location": _vec(obj.location),
+                    "rotation_mode": str(obj.rotation_mode),
                     "rotation_euler": _vec(obj.rotation_euler),
+                    "rotation_quaternion": [
+                        float(obj.rotation_quaternion.w),
+                        float(obj.rotation_quaternion.x),
+                        float(obj.rotation_quaternion.y),
+                        float(obj.rotation_quaternion.z),
+                    ],
+                    "rotation_axis_angle": _vec(obj.rotation_axis_angle),
                     "scale": _vec(obj.scale),
+                    "matrix_local": _matrix(obj.matrix_local),
+                    "matrix_world": _matrix(obj.matrix_world),
+                    "matrix_parent_inverse": _matrix(obj.matrix_parent_inverse),
+                    "world_location": _vec(obj.matrix_world.translation),
+                    "world_vertices": (
+                        [_vec(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices]
+                        if obj.type == "MESH" and obj.data is not None
+                        else None
+                    ),
+                    "empty_display_type": str(obj.empty_display_type) if obj.type == "EMPTY" else None,
+                    "empty_display_size": float(obj.empty_display_size) if obj.type == "EMPTY" else None,
                     "mesh_group": mesh_group,
                     "mesh": mesh_info,
                 }

@@ -29,6 +29,8 @@ IR JSON を直接入力にもできる。コード生成処理は `bpy` に依�
 | `generators/helpers.py` | 文字列・数値・インデックスのリテラル化、リスト整形、構文検証 |
 | `generators/mesh.py` | `MeshData` 1 件分のメッシュ構築コード |
 | `generators/object.py` | `ObjectData` 1 件分のオブジェクト構築コード |
+| `generators/hierarchy.py` | 親子関係の復元コード（Issue #7） |
+| `generators/transform.py` | Transform の復元コードと行列の検証（Issue #7） |
 | `generators/script.py` | 検証、診断収集、スクリプト全体の組み立て、ファイル出力 |
 
 後続 Issue では、生成スクリプト内の拡張ポイントと、`PythonScriptGenerator` の組み立て処理へ追加する。
@@ -61,6 +63,7 @@ object_body = ObjectCodeGenerator().generate(obj)  # 関数本体の断片
 
 ```python
 import bpy
+from mathutils import Matrix
 
 COLLECTION_NAME = 'ReconstructedModel'
 STATIC_DIAGNOSTICS = [...]
@@ -96,12 +99,14 @@ def main():
     meshes = create_meshes()
     objects = create_objects(meshes, collection, diagnostics)
     create_armatures(...)
-    restore_transforms(...)
     restore_hierarchy(...)
+    restore_transforms(...)
     restore_uvs(...)
     restore_materials(...)
     apply_weights(...)
     create_shape_keys(...)
+    bpy.context.view_layer.update()
+    verify_transforms(...)
     return objects
 
 if __name__ == "__main__":
@@ -129,9 +134,9 @@ if __name__ == "__main__":
 
 ## 対象外のオブジェクトと未復元情報
 
-MESH 以外のオブジェクトは生成せず、実行時に `OBJECT_NOT_RESTORED` を出力する。
+Issue #7 以降は EMPTY も生成し、Transform と親子関係を復元する。詳細は [transform_reconstruction.md](transform_reconstruction.md) を参照する。
 
-Transform と親子関係は復元しない。オブジェクトは Blender の初期 Transform で生成する。IR に初期値以外の Transform や親子関係がある場合は、`PARTIAL_SCENE_RECONSTRUCTION`、`TRANSFORM_NOT_RESTORED`、`PARENT_NOT_RESTORED` を出力し、スクリプト冒頭にも完全なシーン再現ではないことを記す。IR の Transform 情報は変更しない。
+ARMATURE、CAMERA、LIGHT、OTHER は、MESH または EMPTY と同じ階層にある場合だけ EMPTY で代替し、`OBJECT_SUBSTITUTED` を出力する。それ以外は生成せず、`OBJECT_NOT_RESTORED` を出力する。未対応の Transform や親子関係がある場合は `PARTIAL_SCENE_RECONSTRUCTION` などを出力する。IR の Transform 情報は変更しない。
 
 UV、マテリアル、カスタム法線、頂点カラー、シェイプキー、頂点グループ、モディファイア、アーマチュア、アニメーションが IR に存在する場合も、未復元として診断を出す。
 
@@ -212,10 +217,6 @@ tracemalloc のピークには、構文検証時のコンパイラ内部メモ�
 
 MIT ライセンスは変換ツール本体にのみ適用する。生成された Python スクリプトに含まれるモデルデータには、元モデルの利用規約が引き続き適用される。この旨は生成スクリプトの冒頭にも記す。実際のモデルを再構築できる生成済みスクリプトはリポジトリへ含めない。
 
-## Issue #7 への引き継ぎ
+## Issue #7 での拡張
 
-- `restore_transforms(objects, diagnostics)` と `restore_hierarchy(objects, diagnostics)` が拡張ポイントである。
-- `objects` は `object_id` から Blender オブジェクトへの辞書である。
-- Transform と親子関係を復元するには、IR の `TransformData` と `parent_id` を生成コードへ埋め込む処理を `generators/` に追加する。
-- 親が MESH 以外の場合、その親オブジェクトも生成する必要がある。
-- 復元後は `PARTIAL_SCENE_RECONSTRUCTION` などの診断条件を更新する。
+`restore_transforms(objects, diagnostics)` と `restore_hierarchy(objects, diagnostics)` は Issue #7 で実装した。`objects` は `object_id` から Blender オブジェクトへの辞書である。詳細と Issue #8 への引き継ぎは [transform_reconstruction.md](transform_reconstruction.md) にある。

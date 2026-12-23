@@ -10,7 +10,7 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-Blender CLI、独自モデルの FBX 往復、FBX インポーター、中間データ構造、メッシュ抽出、メッシュ再構築コード生成を Blender 5.3.1 で確認済みです。Transform、親子関係、UV、マテリアル、アーマチュアの復元は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/mesh_extraction.md](docs/mesh_extraction.md)、[docs/code_generation.md](docs/code_generation.md) を参照してください。
+Blender CLI、独自モデルの FBX 往復、FBX インポーター、中間データ構造、メッシュ抽出、メッシュ再構築コード生成、Transform と親子関係の復元を Blender 5.3.1 で確認済みです。UV、マテリアル、アーマチュアの復元は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/mesh_extraction.md](docs/mesh_extraction.md)、[docs/code_generation.md](docs/code_generation.md)、[docs/transform_reconstruction.md](docs/transform_reconstruction.md) を参照してください。
 
 ## 対応環境
 
