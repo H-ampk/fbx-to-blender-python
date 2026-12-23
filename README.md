@@ -10,7 +10,7 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-Blender CLI と基本的な `bpy` 操作、独自モデルの FBX 往復を Blender 5.3.1 で確認済みです。FBX から Python コードへの変換機能は未実装です。未検証の機能を動作確認済みとしては扱いません。
+Blender CLI、独自モデルの FBX 往復、FBX インポーター、中間データ構造、メッシュ抽出を Blender 5.3.1 で確認済みです。再構築コード生成は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/mesh_extraction.md](docs/mesh_extraction.md) を参照してください。
 
 ## 対応環境
 
@@ -51,7 +51,11 @@ blender --background --python model.py
 
 Windows では、`blender.exe` のフルパスを指定してください。
 
-現時点の `main.py` は引数を受け取り、「変換機能は未実装」として終了します。
+現時点の `main.py` は入力 FBX を検証し、Blender 内でインポートとメッシュ抽出を行います。中間データは `--output-ir` で JSON 出力できます。再構築コードの生成は未実装です。
+
+```powershell
+& $env:BLENDER_EXECUTABLE --background --factory-startup --python main.py -- --input model.fbx --output-ir model.json
+```
 
 ## 処理の流れ
 
@@ -64,7 +68,7 @@ Windows では、`blender.exe` のフルパスを指定してください。
 7. 新規 Blender シーンで生成コードを実行する
 8. 元のモデルと再構築されたモデルを比較する
 
-データ抽出処理とコード生成処理は分離します。詳細は [docs/architecture.md](docs/architecture.md) と [docs/roadmap.md](docs/roadmap.md) を参照してください。
+データ抽出処理とコード生成処理は分離します。詳細は [docs/architecture.md](docs/architecture.md)、[docs/intermediate_representation.md](docs/intermediate_representation.md)、[docs/roadmap.md](docs/roadmap.md) を参照してください。
 
 ## 開発
 
