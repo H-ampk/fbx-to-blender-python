@@ -67,9 +67,9 @@ IR の `ObjectData.bone_parent` に親オブジェクト、親ボーンの `bone
 
 Modifier 名、順序、対象アーマチュア、頂点グループ設定、`use_vertex_groups`、`use_bone_envelopes`、`use_deform_preserve_volume` などを復元する。
 
-ウェイトは Issue #11 まで未復元のため、再構築した Modifier は `show_viewport` と `show_render` を無効にする。元の表示設定はオブジェクトのカスタムプロパティ `fbx_to_blender_pending_armature_modifiers` に残す。
+Modifier 生成直後は `show_viewport` と `show_render` を一時的に無効にし、元の表示設定を `fbx_to_blender_pending_armature_modifiers` に残す。頂点グループとウェイトの復元後、`enable_armature_modifiers` が元の設定へ戻す。詳細は [weight_reconstruction.md](weight_reconstruction.md) を参照する。
 
-Modifier が参照する頂点グループが無い場合、Blender はその名前を保持しない。そのため空の頂点グループだけを作る。ウェイトは入れない。
+ウェイト情報が無い旧 IR では、Modifier を無効のままにし `SKINNING_WEIGHTS_NOT_RESTORED` を出す。この場合だけ、Modifier が参照する存在しない頂点グループを空のグループとして作る。
 
 ## モード管理
 
@@ -112,7 +112,7 @@ Edit Mode はデータブロックごとに 1 回だけ使う。開始前のア�
 - `BONE_CUSTOM_PROPERTY_UNSUPPORTED`
 - `SKINNING_WEIGHTS_NOT_RESTORED`
 
-ウェイト、シェイプキー、アニメーションの未対応診断は残す。
+ウェイト情報が不足している場合の `SKINNING_WEIGHTS_NOT_RESTORED` と、シェイプキー、アニメーションの未対応診断は残す。
 
 ## 精度
 
@@ -143,7 +143,6 @@ FBX 経由の比較基準は、再インポート後の Blender モデル。FBX 
 
 ## 対象外
 
-- 頂点ウェイト（Issue #11）
 - アニメーション（Issue #13）
 - Constraint、Driver、カスタムシェイプの復元
 - 衣装生成、自動リギング、人体寸法推定

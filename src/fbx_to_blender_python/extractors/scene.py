@@ -23,6 +23,7 @@ from fbx_to_blender_python.extractors.helpers import extracted_payload
 from fbx_to_blender_python.extractors.material import MaterialExtractor, check_attribute_references
 from fbx_to_blender_python.extractors.mesh import MeshExtractor
 from fbx_to_blender_python.extractors.object import ExtractContext, ObjectExtractor
+from fbx_to_blender_python.extractors.weight import WeightExtractor
 from fbx_to_blender_python.importer import ImportResult, classify_object_type
 from fbx_to_blender_python.schema import ArmatureData, MeshData, Metadata, ObjectData, SceneData
 
@@ -101,7 +102,7 @@ class SceneExtractor:
             diagnostic(
                 "WARNING",
                 "DEFERRED_FEATURES_NOT_EXTRACTED",
-                "ウェイト、シェイプキー、"
+                "シェイプキー、"
                 "アニメーション、カメラ・ライト詳細は今回の抽出対象外です。",
                 features=list(DEFERRED_FEATURES),
             )
@@ -127,13 +128,16 @@ class SceneExtractor:
         extracted_objects = [
             self._object_extractor.extract(obj, context) for obj in sorted_objects
         ]
+        mesh_data_by_id = {mesh.mesh_id: mesh for mesh in meshes}
+        weight_extractor = WeightExtractor()
+        for blender_obj, obj_data in zip(sorted_objects, extracted_objects):
+            weight_extractor.extract(blender_obj, obj_data, mesh_data_by_id.get(obj_data.data_id or ""), context)
         material_extractor = MaterialExtractor(source_format=source_format)
         blender_meshes = [mesh for _, mesh in mesh_entries]
         material_extractor.collect(blender_meshes, sorted_objects, object_id_by_key)
         for item in material_extractor.diagnostics:
             context.add_diagnostic(item)
         usages: dict[str, list[tuple[str, set[str], set[str]]]] = {}
-        mesh_data_by_id = {mesh.mesh_id: mesh for mesh in meshes}
         for (_, blender_mesh), mesh_data in zip(mesh_entries, meshes):
             slots = material_extractor.mesh_slots(blender_mesh)
             mesh_data.material_slots = slots

@@ -904,4 +904,8 @@ def validate_scene(scene: SceneData) -> ValidationResult:
     from fbx_to_blender_python.armature_validator import validate_armatures
 
     validate_armatures(result, scene)
+
+    from fbx_to_blender_python.weight_validator import validate_weights
+
+    validate_weights(result, scene)
     return result

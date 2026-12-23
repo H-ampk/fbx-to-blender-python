@@ -560,23 +560,46 @@ def _restore_armature_modifier(objects, diagnostics, *, object_id, name, armatur
     modifier.object = target
     group_name = settings.get('vertex_group') or ''
     groups = getattr(obj, 'vertex_groups', None)
+    skin_status = globals().get('_SKIN_STATUS', {}).get(object_id)
     if group_name and groups is not None and groups.get(group_name) is None:
-        # Blender は存在しない頂点グループ名を受け付けないため、空のグループだけ作る。
-        groups.new(name=group_name)
+        if skin_status is not None:
+            # 頂点グループ復元済みの場合は、存在しないグループを作らない。
+            _diagnose(
+                diagnostics,
+                'WARNING',
+                'VERTEX_GROUP_REFERENCE_INVALID',
+                f"Armature Modifier {name!r} の頂点グループ {group_name!r} は存在しません。",
+                object_id=object_id,
+            )
+        else:
+            # Blender は存在しない頂点グループ名を受け付けないため、空のグループだけ作る。
+            groups.new(name=group_name)
     for key, value in settings.items():
-        if key in ('show_viewport', 'show_render'):
+        if key in ('show_viewport', 'show_render', 'index'):
+            continue
+        if key == 'vertex_group' and group_name and groups is not None and groups.get(group_name) is None:
             continue
         if hasattr(modifier, key):
             setattr(modifier, key, value)
-    # ウェイトは Issue #11 まで未復元のため、意図しない変形を避けて評価を止める。
+    # ウェイト復元が終わるまでは評価を止める。元の設定は pending に残す。
     modifier.show_viewport = False
     modifier.show_render = False
+    remember = globals().get('_skin_remember_pending')
+    if callable(remember):
+        remember(obj, object_id, None)
     pending = obj.get('fbx_to_blender_pending_armature_modifiers')
-    pending = dict(pending) if pending is not None else {}
+    plain = globals().get('_skin_plain')
+    pending = (plain(pending) if callable(plain) else dict(pending)) if pending is not None else {}
+    if not isinstance(pending, dict) or not all(isinstance(item, dict) and 'show_viewport' in item for item in pending.values()):
+        pending = {}
     pending[modifier.name] = {
         'show_viewport': bool(settings.get('show_viewport', True)),
         'show_render': bool(settings.get('show_render', True)),
+        'show_in_editmode': bool(settings.get('show_in_editmode', True)),
+        'show_on_cage': bool(settings.get('show_on_cage', False)),
+        'show_expanded': bool(settings.get('show_expanded', True)),
         'index': int(settings.get('index', 0)),
+        'target_missing': armature_object_id is not None and target is None,
     }
     obj['fbx_to_blender_pending_armature_modifiers'] = pending
     return modifier
@@ -734,7 +757,7 @@ class ArmatureCodeGenerator:
 
         modifier_fn = [
             "def restore_armature_modifiers(objects, diagnostics):",
-            f'{pad}"""Armature Modifier を復元する。ウェイト未復元の間は評価を無効にする。"""',
+            f'{pad}"""Armature Modifier を復元する。評価はウェイト復元後に enable_armature_modifiers が戻す。"""',
         ]
         modifier_count = 0
         for obj in scene.objects:

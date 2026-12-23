@@ -16,7 +16,6 @@ NOT_EXTRACTED = "NOT_EXTRACTED"
 EXTRACTED = "EXTRACTED"
 
 DEFERRED_FEATURES: tuple[str, ...] = (
-    "weights",
     "shape_keys",
     "animation",
     "camera_light_settings",

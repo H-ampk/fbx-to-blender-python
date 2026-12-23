@@ -539,7 +539,8 @@ def _record_object_diagnostics(
         )
     vertex_groups = getattr(obj, "vertex_groups", None)
     group_count = len(vertex_groups) if vertex_groups is not None else 0
-    if group_count:
+    # メッシュのウェイトは WeightExtractor が抽出する。
+    if group_count and object_type != "MESH":
         context.add_diagnostic(
             diagnostic(
                 "WARNING",

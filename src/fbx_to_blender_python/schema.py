@@ -165,7 +165,8 @@ class ArmatureModifierData:
     """Armature Modifier の設定。
 
     armature_object_id は対象アーマチュアオブジェクト、armature_id はそのデータブロック。
-    show_viewport / show_render は元の値。ウェイト未復元の間は再構築時に無効化する。
+    show_viewport / show_render は元の値。ウェイト復元が完了するまで再構築時は一時的に無効化する。
+    vertex_group_id は同じオブジェクトの VertexGroupData.group_id。
     """
 
     index: int = 0
@@ -185,6 +186,7 @@ class ArmatureModifierData:
     is_active: bool = False
     use_pin_to_last: bool = False
     use_apply_on_spline: bool = False
+    vertex_group_id: str | None = None
 
 
 @dataclass
@@ -216,18 +218,22 @@ class BoneParentReference:
 
 @dataclass
 class SkinningGroupReference:
-    """Issue #11 用の頂点グループ参照。ウェイト値は持たない。"""
+    """頂点グループとボーンの対応。ウェイト値は VertexGroupData が持つ。
+
+    group_id は同じオブジェクトの VertexGroupData.group_id。None は旧 IR。
+    """
 
     index: int
     group_name: str
     bone_id: str | None = None
     bone_name: str | None = None
     lock_weight: bool = False
+    group_id: str | None = None
 
 
 @dataclass
 class SkinningReference:
-    """メッシュとアーマチュアのスキニング関連。ウェイトは Issue #11 で抽出する。"""
+    """メッシュとアーマチュアのスキニング関連。"""
 
     armature_object_id: str | None = None
     armature_id: str | None = None
@@ -270,7 +276,11 @@ class PoseBoneData:
 
 @dataclass
 class WeightData:
-    """1 頂点に対するウェイト。抽出時に正規化しない。"""
+    """1 頂点に対するウェイト。抽出時に正規化しない。
+
+    所属グループは、このレコードを持つ VertexGroupData の group_id と index で決まる。
+    明示的なウェイト 0 もレコードとして残す。
+    """
 
     vertex_index: int
     weight: float
@@ -278,12 +288,18 @@ class WeightData:
 
 @dataclass
 class VertexGroupData:
-    """オブジェクト単位の頂点グループ。疎なウェイト配列を持つ。"""
+    """オブジェクト単位の頂点グループ。疎なウェイト配列を持つ。
+
+    index は元のグループ順序。None はリスト順を使う旧 IR。
+    lock_weight が None の場合はロックなしとして扱う。
+    """
 
     group_id: str
     group_name: str
     bone_name: str | None = None
     weights: list[WeightData] = field(default_factory=list)
+    index: int | None = None
+    lock_weight: bool | None = None
 
 
 @dataclass
@@ -311,8 +327,10 @@ class ObjectData:
     pose_bones: list[PoseBoneData] | None = None
     # アーマチュアオブジェクト側の表示・Pose 設定。
     armature_object: dict[str, Any] | None = None
-    # Issue #11 用のスキニング参照。
+    # スキニング参照。
     skinning_references: list[SkinningReference] | None = None
+    # アクティブな頂点グループの index。-1 は未選択。None は未記録の旧 IR。
+    active_vertex_group: int | None = None
 
 
 @dataclass
@@ -406,6 +424,8 @@ class MeshData:
     seam_edges: list[tuple[int, int]] | None = None
     # メッシュデータ側のマテリアルスロット。None は記録されていない旧 IR を表す。
     material_slots: list[MaterialSlotData] | None = None
+    # 頂点ごとの所属グループ index の格納順。None はグループ index の昇順。
+    weight_membership_order: list[list[int]] | None = None
 
 
 @dataclass

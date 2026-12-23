@@ -107,7 +107,9 @@ Issue #8 では次の省略可能なフィールドを追加した。スキー�
 
 ## ウェイト
 
-頂点グループは疎な配列で表す。`(vertex_index, weight)` の組だけを保持し、ゼロウェイトの頂点は省略してよい。抽出時にウェイトを正規化しない。1 を超える値も、元データとして保持できる。検証では負値や非有限値をエラー、1 超を警告とする。
+頂点グループは疎な配列で表す。`(vertex_index, weight)` の組だけを保持し、明示的なゼロウェイトも残す。抽出時にウェイトを正規化しない。1 を超える値も、元データとして保持できる。検証では負値や非有限値をエラー、1 超を警告とする。Blender 5.3.1 は 0〜1 の外の値を保持できないため、再構築ではその値を丸めずに復元失敗として扱う。
+
+`VertexGroupData.index` は元のグループ順序、`lock_weight` はロック状態、`ObjectData.active_vertex_group` はアクティブグループ。`MeshData.weight_membership_order` は頂点ごとの所属グループの格納順で、昇順の場合は省略する。`SkinningGroupReference.group_id` と `ArmatureModifierData.vertex_group_id` は `VertexGroupData.group_id` を参照する。いずれも省略可能で、スキーマバージョンは `1.0.0` のまま。
 
 ボーン名と頂点グループ名の対応は `VertexGroupData.bone_name` に保持する。未設定ならグループ名をボーン名の候補として扱う。
 

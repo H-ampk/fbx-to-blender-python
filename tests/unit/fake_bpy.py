@@ -117,6 +117,12 @@ class _Named:
     def get(self, key, default=None):
         return self._props.get(key, default)
 
+    def __delitem__(self, key) -> None:
+        del self._props[key]
+
+    def __contains__(self, key) -> bool:
+        return key in self._props
+
 
 def _unique(existing: list, name: str) -> str:
     names = {item.name for item in existing}
@@ -311,7 +317,14 @@ class FakeObject(_Named):
         self.parent_bone_head_tail_factor = 1.0
         self.show_in_front = False
         self.modifiers = FakeModifiers()
-        self.vertex_groups = FakeVertexGroups()
+        if isinstance(data, FakeMesh):
+            shared = getattr(data, "_vertex_groups", None)
+            if shared is None:
+                shared = FakeVertexGroups(data)
+                data._vertex_groups = shared
+            self.vertex_groups = shared
+        else:
+            self.vertex_groups = FakeVertexGroups(None)
         self.pose = FakePose(self) if self.type == "ARMATURE" else None
         self.location = (0.0, 0.0, 0.0)
         self.rotation_mode = "XYZ"
@@ -577,12 +590,49 @@ class FakeModifier(_Named):
         self.use_bone_envelopes = False
         self.use_deform_preserve_volume = False
         self.use_multi_modifier = False
+        self.show_in_editmode = True
+        self.show_on_cage = False
+        self.show_expanded = True
+
+
+class FakeVertexGroup(_Named):
+    """Blender 5.3.1 と同様、所属情報はメッシュ側に置く。"""
+
+    def __init__(self, name: str, index: int, mesh) -> None:
+        super().__init__(name)
+        self.index = index
+        self.lock_weight = False
+        self._mesh = mesh
+
+    def add(self, index, weight, type) -> None:
+        assert type == "REPLACE"
+        if self._mesh is None:
+            return
+        store = self._mesh._memberships
+        for vertex_index in index:
+            assert 0 <= vertex_index < len(self._mesh.vertices)
+            members = store.setdefault(vertex_index, [])
+            for slot, (group, _weight) in enumerate(members):
+                if group == self.index:
+                    members[slot] = (group, float(weight))
+                    break
+            else:
+                members.append((self.index, float(weight)))
 
 
 class FakeVertexGroups(_NamedList):
+    def __init__(self, mesh=None) -> None:
+        super().__init__()
+        self._mesh = mesh
+        self.active_index = -1
+        if mesh is not None:
+            mesh._memberships = {}
+
     def new(self, *, name: str):
-        item = _Named(name)
+        item = FakeVertexGroup(_unique(self, name), len(self), self._mesh)
         self.append(item)
+        if self.active_index < 0:
+            self.active_index = 0
         return item
 
 
