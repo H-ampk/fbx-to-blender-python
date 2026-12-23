@@ -10,7 +10,7 @@ FBX ファイルを解析し、Blender 上で元の 3D モデルを再構築で�
 
 ## 現在の状態
 
-Blender CLI と基本的な `bpy` 操作、独自モデルの FBX 往復を Blender 5.3.1 で確認済みです。FBX から Python コードへの変換機能は未実装です。未検証の機能を動作確認済みとしては扱いません。
+Blender CLI、独自モデルの FBX 往復、FBX インポーターを Blender 5.3.1 で確認済みです。頂点抽出や再構築コード生成は未実装です。未検証の機能を動作確認済みとしては扱いません。詳細は [docs/importer.md](docs/importer.md) を参照してください。
 
 ## 対応環境
 
@@ -51,7 +51,7 @@ blender --background --python model.py
 
 Windows では、`blender.exe` のフルパスを指定してください。
 
-現時点の `main.py` は引数を受け取り、「変換機能は未実装」として終了します。
+現時点の `main.py` は入力 FBX を検証し、Blender 内ではインポート結果を表示します。再構築コードの生成は未実装です。
 
 ## 処理の流れ
 

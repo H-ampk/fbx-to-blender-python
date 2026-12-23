@@ -10,7 +10,7 @@ Clothing generation and avatar-specific features are out of scope.
 
 ## Current status
 
-Blender CLI, basic `bpy` operations, and FBX round-trip of an original test model have been verified on Blender 5.3.1. Conversion from FBX to reconstruction Python is not implemented. Unverified features are not reported as working.
+Blender CLI, FBX round-trip of an original test model, and the FBX importer have been verified on Blender 5.3.1. Vertex extraction and reconstruction code generation are not implemented. Unverified features are not reported as working. See [docs/importer.md](docs/importer.md).
 
 ## Supported environment
 
@@ -51,7 +51,7 @@ blender --background --python model.py
 
 On Windows, pass the full path to `blender.exe`.
 
-The current `main.py` accepts arguments and exits with a message that conversion is not implemented.
+The current `main.py` validates the input FBX and, inside Blender, prints the import summary. Reconstruction code generation is not implemented.
 
 ## Pipeline
 
