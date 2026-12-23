@@ -307,23 +307,17 @@ def test_armature_is_reconstructed(blender_executable, tmp_path: Path, kind: str
         assert modifiers[0]["use_deform_preserve_volume"] is True
         assert modifiers[0]["vertex_group"] == "Bone0"
         assert modifiers[1]["use_multi_modifier"] is True
-        # 未復元ウェイトによる変形を避けるため評価は無効。
-        assert all(not item["show_viewport"] and not item["show_render"] for item in modifiers)
-        pending = objects["Skin"]["pending_modifiers"]
-        assert pending["Armature"]["show_viewport"] is True
-        assert pending["Armature"]["index"] == 1
-        assert "SKINNING_WEIGHTS_NOT_RESTORED" in output
+        # Issue #11 でウェイトを復元したため、元の表示設定へ戻す。
+        assert modifiers[0]["show_viewport"] is True and modifiers[0]["show_render"] is True
+        assert modifiers[1]["show_viewport"] is False
+        assert "pending_modifiers" not in objects["Skin"]
+        assert "SKINNING_WEIGHTS_NOT_RESTORED" not in output
         skin = next(obj for obj in scene.objects if obj.name == "Skin")
         reference = skin.skinning_references[0]
-        assert reference.weights_extracted is False
+        assert reference.weights_extracted is True
         mapped = {group.group_name: group.bone_id for group in reference.vertex_groups}
         assert mapped["Bone0"] is not None and mapped["Unmapped"] is None
-        assert skin.vertex_groups == []
-        # 評価後の頂点は元メッシュのまま。
-        mesh_local = [vertex for vertex in objects["Skin"]["evaluated_vertices"]]
-        original_mesh = next(mesh for mesh in scene.meshes if mesh.mesh_id == skin.data_id)
-        for left, right in zip(original_mesh.vertices, mesh_local):
-            assert _err(left, right) <= TOLERANCE
+        assert [group.group_name for group in skin.vertex_groups] == ["Bone0", "Bone1", "Unmapped"]
     _record(f"direct-{kind}", summary)
 
 

@@ -346,7 +346,7 @@ def armature_modifier_from_dict(data: Any, path: str) -> ArmatureModifierData:
         item_path = f"{path}.{name}"
         if name == "index":
             values[name] = _as_int(raw, item_path)
-        elif name in {"armature_object_id", "armature_id"}:
+        elif name in {"armature_object_id", "armature_id", "vertex_group_id"}:
             values[name] = _as_optional_str(raw, item_path)
         elif name == "vertex_group":
             values[name] = _as_str(raw, item_path)
@@ -379,6 +379,7 @@ def skinning_reference_from_dict(data: Any, path: str) -> SkinningReference:
                 bone_id=_as_optional_str(group.get("bone_id"), f"{group_path}.bone_id"),
                 bone_name=_as_optional_str(group.get("bone_name"), f"{group_path}.bone_name"),
                 lock_weight=_as_bool(group.get("lock_weight", False), f"{group_path}.lock_weight"),
+                group_id=_as_optional_str(group.get("group_id"), f"{group_path}.group_id"),
             )
         )
     return SkinningReference(
@@ -471,6 +472,10 @@ def vertex_group_from_dict(data: Any, path: str) -> VertexGroupData:
         group_name=_as_str(_require_key(mapping, "group_name", path), f"{path}.group_name"),
         bone_name=_as_optional_str(mapping.get("bone_name"), f"{path}.bone_name"),
         weights=weights,
+        index=None if mapping.get("index") is None else _as_int(mapping.get("index"), f"{path}.index"),
+        lock_weight=None
+        if mapping.get("lock_weight") is None
+        else _as_bool(mapping.get("lock_weight"), f"{path}.lock_weight"),
     )
 
 
@@ -494,6 +499,7 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
         "pose_bones",
         "armature_object",
         "skinning_references",
+        "active_vertex_group",
     }
     object_type = _as_str(_require_key(mapping, "object_type", path), f"{path}.object_type")
     original_type = _as_str(mapping.get("original_type", object_type), f"{path}.original_type")
@@ -543,6 +549,9 @@ def object_from_dict(data: Any, path: str) -> ObjectData:
                 _require_list(mapping.get("skinning_references"), f"{path}.skinning_references")
             )
         ],
+        active_vertex_group=None
+        if mapping.get("active_vertex_group") is None
+        else _as_int(mapping.get("active_vertex_group"), f"{path}.active_vertex_group"),
     )
 
 
@@ -681,6 +690,7 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
         "sharp_edges",
         "seam_edges",
         "material_slots",
+        "weight_membership_order",
     }
     faces: list[list[int]] = []
     for face_index, face in enumerate(_require_list(mapping.get("faces", []), f"{path}.faces")):
@@ -748,7 +758,20 @@ def mesh_from_dict(data: Any, path: str) -> MeshData:
         sharp_edges=_as_optional_pairs(mapping.get("sharp_edges"), f"{path}.sharp_edges"),
         seam_edges=_as_optional_pairs(mapping.get("seam_edges"), f"{path}.seam_edges"),
         material_slots=_optional_slots(mapping.get("material_slots"), f"{path}.material_slots"),
+        weight_membership_order=_optional_membership_order(
+            mapping.get("weight_membership_order"), f"{path}.weight_membership_order"
+        ),
     )
+
+
+def _optional_membership_order(value: Any, path: str) -> list[list[int]] | None:
+    if value is None:
+        return None
+    result: list[list[int]] = []
+    for index, item in enumerate(_require_list(value, path)):
+        item_path = f"{path}[{index}]"
+        result.append([_as_int(entry, f"{item_path}[{slot}]") for slot, entry in enumerate(_require_list(item, item_path))])
+    return result
 
 
 def texture_reference_from_dict(data: Any, path: str) -> TextureReference:

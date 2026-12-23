@@ -45,7 +45,9 @@ from fbx_to_blender_python.generators.transform import (
 )
 from fbx_to_blender_python.schema import IDENTITY_MATRIX_4X4, MeshData, ObjectData, SceneData, TransformData
 from fbx_to_blender_python.serialization import SerializationError, scene_from_json
+from fbx_to_blender_python.generators.weight import WeightCodeGenerator, scene_has_weights
 from fbx_to_blender_python.validator import MAX_UV_LAYERS, validate_scene
+from fbx_to_blender_python.weight_validator import shared_mesh_owner, weights_payload, weights_restorable
 
 DEFAULT_COLLECTION_NAME = "ReconstructedModel"
 _TRANSFORM_EPSILON = 1e-6
@@ -264,6 +266,28 @@ def _material_diagnostics(scene: SceneData) -> tuple[list[ScriptDiagnostic], boo
     return diagnostics, partial
 
 
+_WEIGHT_EXTRACTION_CODES = {
+    "VERTEX_GROUP_RESTORE_FAILED",
+    "VERTEX_GROUP_REFERENCE_INVALID",
+    "VERTEX_WEIGHT_RESTORE_FAILED",
+    "VERTEX_WEIGHT_OUT_OF_RANGE",
+    "VERTEX_WEIGHT_DUPLICATE",
+    "VERTEX_WEIGHT_SHARED_MESH_CONFLICT",
+    "CUSTOM_PROPERTY_UNSUPPORTED",
+    "UNSUPPORTED_MODIFIER_AFFECTS_SKINNING",
+}
+
+
+def _mesh_weights_available(scene: SceneData, obj: ObjectData) -> bool:
+    """オブジェクト自身、または同じメッシュの代表オブジェクトのウェイトが復元可能か。"""
+    if weights_restorable(obj):
+        return True
+    if weights_payload(obj).get("complete") is False:
+        return False
+    users = [item for item in scene.objects if item.object_type == "MESH" and item.data_id == obj.data_id]
+    return shared_mesh_owner(users) is not None
+
+
 _ARMATURE_EXTRACTION_CODES = {
     "BONE_CONSTRAINT_UNSUPPORTED",
     "BONE_DRIVER_UNSUPPORTED",
@@ -288,11 +312,20 @@ def _armature_diagnostics(scene: SceneData, plans: dict[str, ObjectPlan]) -> lis
         seen.add(key)
         target = item.context.get("object_id") or item.context.get("armature_id")
         diagnostics.append(ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None))
+    for item in scene.diagnostics:
+        if item.code not in _WEIGHT_EXTRACTION_CODES:
+            continue
+        key = (item.code, item.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        target = item.context.get("object_id")
+        diagnostics.append(ScriptDiagnostic(item.severity, item.code, item.message, str(target) if target else None))
     for obj in scene.objects:
         if not plans[obj.object_id].generated:
             continue
         modifiers = [modifier for modifier in obj.modifiers if modifier.armature is not None]
-        if modifiers:
+        if modifiers and not _mesh_weights_available(scene, obj):
             diagnostics.append(
                 ScriptDiagnostic(
                     "WARNING",
@@ -451,7 +484,7 @@ def collect_diagnostics(scene: SceneData) -> list[ScriptDiagnostic]:
         deferred = []
         if obj.material_slot_bindings is None and (obj.material_slots or _unsupported_present(obj.unsupported, "materials")):
             deferred.append("マテリアルスロット")
-        if obj.vertex_groups or _unsupported_present(obj.unsupported, "weights"):
+        if not _mesh_weights_available(scene, obj) and (obj.vertex_groups or _unsupported_present(obj.unsupported, "weights")):
             deferred.append("頂点グループ")
         if any(modifier.armature is None for modifier in obj.modifiers):
             deferred.append("モディファイア")
@@ -577,6 +610,11 @@ def apply_weights(objects, diagnostics):
     return None
 
 
+def enable_armature_modifiers(objects, diagnostics):
+    """ウェイト情報がない場合は Armature Modifier を無効のままにする。"""
+    return None
+
+
 def create_shape_keys(meshes, diagnostics):
     """シェイプキー生成の拡張ポイント。現在は何もしない。"""
     return None
@@ -628,6 +666,7 @@ class PythonScriptGenerator:
         self.color_generator = color_generator or ColorAttributeCodeGenerator()
         self.material_generator = MaterialCodeGenerator()
         self.armature_generator = ArmatureCodeGenerator()
+        self.weight_generator = WeightCodeGenerator()
 
     def generate(self, scene: SceneData) -> str:
         """検証済み IR からスクリプト文字列を生成する。IR は変更しない。"""
@@ -780,14 +819,37 @@ class PythonScriptGenerator:
                 "",
             )
             parts.append(self.armature_generator.generate(scene, plans))
+        restore_weight_data = scene_has_weights(scene)
+        if restore_weight_data:
+            extensions = extensions.replace(
+                '''def apply_weights(objects, diagnostics):
+    """ウェイト設定の拡張ポイント。現在は何もしない。"""
+    return None
+
+
+def enable_armature_modifiers(objects, diagnostics):
+    """ウェイト情報がない場合は Armature Modifier を無効のままにする。"""
+    return None
+
+
+''',
+                "",
+            )
+            parts.append(self.weight_generator.generate(scene, plans))
         parts.append(extensions.lstrip("\n"))
         armature_calls = ""
         if restore_armature_data:
             armature_calls = (
                 f"{INDENT}# Pose Bone はボーン親子付けされたオブジェクトの評価より前に復元する。\n"
                 f"{INDENT}restore_pose_bones(objects, diagnostics)\n"
-                f"{INDENT}restore_armature_modifiers(objects, diagnostics)\n"
             )
+        armature_calls += (
+            f"{INDENT}# 頂点グループ -> ウェイト -> Armature Modifier -> 評価の再有効化。\n"
+            f"{INDENT}apply_weights(objects, diagnostics)\n"
+        )
+        if restore_armature_data:
+            armature_calls += f"{INDENT}restore_armature_modifiers(objects, diagnostics)\n"
+        armature_calls += f"{INDENT}enable_armature_modifiers(objects, diagnostics)\n"
         parts.append(
             "def main():\n"
             f"{INDENT}diagnostics = [dict(item) for item in STATIC_DIAGNOSTICS]\n"
@@ -811,7 +873,6 @@ class PythonScriptGenerator:
             f"{INDENT}# 画像 -> マテリアル -> スロットの順に復元する。\n"
             f"{INDENT}restore_materials(meshes, objects, diagnostics)\n"
             f"{INDENT}# 後続 Issue の拡張ポイント。\n"
-            f"{INDENT}apply_weights(objects, diagnostics)\n"
             f"{INDENT}create_shape_keys(meshes, diagnostics)\n"
             "\n"
             f"{INDENT}bpy.context.view_layer.update()\n"
@@ -845,7 +906,8 @@ class PythonScriptGenerator:
             "シャープエッジ、カスタム法線、カラー属性、MESH / EMPTY オブジェクト、",
             "Transform（位置、回転、スケール、matrix_parent_inverse）、親子関係、",
             "マテリアル、対応するシェーダーノード、マテリアルスロット、埋め込みテクスチャ画像、",
-            "アーマチュア、ボーンのレスト状態、ボーンコレクション、Pose Bone、ボーン親子付け、Armature Modifier。",
+            "アーマチュア、ボーンのレスト状態、ボーンコレクション、Pose Bone、ボーン親子付け、Armature Modifier、",
+            "頂点グループ、スキニングウェイト。",
         ]
         if any(item.code == "PARTIAL_SCENE_RECONSTRUCTION" for item in diagnostics):
             lines.extend(

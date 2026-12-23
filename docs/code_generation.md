@@ -104,8 +104,11 @@ def main():
     create_armatures(...)
     restore_hierarchy(...)
     restore_transforms(...)
+    restore_pose_bones(...)
+    apply_weights(...)            # restore_vertex_groups -> restore_vertex_weights
+    restore_armature_modifiers(...)
+    enable_armature_modifiers(...)
     restore_materials(...)
-    apply_weights(...)
     create_shape_keys(...)
     bpy.context.view_layer.update()
     verify_transforms(...)
